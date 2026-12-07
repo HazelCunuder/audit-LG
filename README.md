@@ -1,5 +1,7 @@
 # Loup-Garou — solo avec des IA
 
+Jouable en ligne ici : https://loups-garous-wtmj.onrender.com/
+
 Une partie de Loup-Garou jouable dans le navigateur : **un joueur humain affronte 5 agents IA**, chacun avec sa personnalité, qui débattent, accusent et votent comme de vrais joueurs.
 
 Projet réalisé dans le cadre de la formation Simplon.

@@ -33,7 +33,7 @@ Fournisseurs LLM : Groq (palier gratuit, liste de modèles) puis OpenRouter (mod
 
 ```bash
 python -m venv .venv && source .venv/bin/activate
-pip install -r requirements-dev.txt
+pip install -r requirements.txt
 cp .env.example .env        # puis renseigner les clés
 python manage.py tailwind build
 python manage.py migrate     # crée la base (SQLite local par défaut)

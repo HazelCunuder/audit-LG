@@ -1,0 +1,37 @@
+===== p01
+Alice voit la partie de : Bob | rôle de Bob : loup | loups : ['Benji']
+Action injectée par Alice acceptée : True
+===== p02
+[COUT] débat 180 s, humain mort : 301 appels, prompt 1er=1302 / dernier=9082 jetons, total entrée ~1,535,682 jetons
+[COUT] limite Groq ~8 000 jetons/min/modèle => ce débat demande ~511,894 jetons/min
+===== p03
+[SECRET] DEBUG = False | SECRET_KEY sans variable = change-me-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+[AGENT] JSON entouré de ```json (fréquent)         -> rejeté (invalid JSON: Expecting value: line 1 column 1 (char 0))
+[AGENT] JSON précédé d'une phrase                  -> rejeté (invalid JSON: Expecting value: line 1 column 1 (char 0))
+[AGENT] message de 50 000 caractères               -> ACCEPTÉ (message de 50000 car.)
+[AGENT] message usurpant le narrateur              -> ACCEPTÉ (message de 51 car.)
+[PSEUDO] 'Narrateur'      -> 302 /?erreur=pseudo-reserve
+[PSEUDO] 'Nаrrateur'      -> 302 /jouer/
+[PSEUDO] 'Narrateur.'     -> 302 /jouer/
+[PSEUDO] 'Ines '          -> 302 /?erreur=pseudo-reserve
+[PSEUDO] 'Inès'           -> 302 /jouer/
+[PSEUDO] '<b>x</b>'       -> 302 /jouer/
+[PSEUDO] 'ia_1'           -> 302 /jouer/
+===== p04
+[WS] tableau JSON au lieu d'objet       -> websocket.send 
+[WS] cible = liste (non hachable)       -> TypeError: unhashable type: 'list'
+[WS] texte non JSON                     -> JSONDecodeError: Expecting value: line 1 column 1 (char 0)
+RuntimeError: Event loop is closed
+RuntimeError: Event loop is closed
+===== p05
+[COUT] manche 1:  21 appels, ~ 33318 jetons d'entrée, prompt moyen ~1586 jetons, dernier prompt ~1912
+[COUT] manche 2:   4 appels, ~  8155 jetons d'entrée, prompt moyen ~2038 jetons, dernier prompt ~2105
+[COUT] total partie : 25 appels, ~41473 jetons d'entrée (hors réponses), vainqueur=Camp.LOUPS
+[COUT] prompt système seul ~1097 jetons, renvoyé à chaque appel
+===== p06
+[REGLE] tous morts -> vainqueur annoncé : Camp.VILLAGEOIS
+[REGLE] 1 loup vs 1 villageois -> None
+[REGLE] witch_heal sur la victime des loups -> accepté
+[REGLE] witch_poison sur la victime des loups -> accepté
+[RGPD] après abandon, encore en mémoire : Camille Martin | ["J'habite 12 rue des Lilas"]
+[FRONT] humain loup mort voit l'antre : True | rôles vivants visibles : [None, 'loup', None, None, None]

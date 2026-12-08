@@ -1,0 +1,17 @@
+M01 TUÉ    Victoire des loups à la parité  (détecté par pytest)
+M02 TUÉ    Un loup peut cibler un loup  (détecté par pytest)
+M03 TUÉ    La sorcière peut se soigner  (détecté par pytest)
+M04 TUÉ    Salon des loups envoyé aux villageois  (détecté par pytest)
+M05 TUÉ    Cible humaine hors liste acceptée  (détecté par manage.py test)
+M06 SURVIT N'importe qui peut abandonner la partie d'un autre
+M07 SURVIT Type de trame WebSocket non vérifié
+M08 TUÉ    Salon des loups envoyé au navigateur d'un non-loup  (détecté par manage.py test)
+M09 TUÉ    Tous les rôles révélés au navigateur  (détecté par manage.py test)
+M10 TUÉ    Pseudos réservés acceptés  (détecté par manage.py test)
+M11 TUÉ    Balisage anti-injection non échappé  (détecté par pytest)
+M12 TUÉ    Compteur de clients faussé entre deux parties  (détecté par manage.py test)
+M13 TUÉ    Correctif FON-01 (gel nocturne du compteur)  (détecté par manage.py test)
+M14 SURVIT Plus de relance pour le vote
+M15 TUÉ    Poison réutilisable  (détecté par pytest)
+Mutants tués : 12/15 (M13 = correctif FON-01 refusé par un test existant)
+exit 0

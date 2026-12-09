@@ -111,7 +111,7 @@ Configuré pour [Render](https://render.com) (offre gratuite) via `render.yaml` 
 ## Limites connues
 
 - **Une seule partie à la fois** pour tout le site : l'état vit en mémoire d'un seul process (voir l'audit, QUAL-02).
-- **Démarrage à froid** : l'offre gratuite de Render met le service en veille sans trafic ; le premier chargement suivant prend jusqu'à une minute et une partie en cours est perdue (voir `docs/exploitation.md`).
+- **Démarrage à froid** : l'offre gratuite de Render met le service en veille après environ 15 minutes sans trafic. Le premier chargement suivant prend jusqu'à une minute, et une partie en cours est perdue au redémarrage. L'accueil en avertit les joueurs ; détails dans `docs/exploitation.md`.
 - **Base de suivi gratuite supprimée après 30 jours** : l'exporter avant (voir `docs/exploitation.md`).
 - **Quotas gratuits** des fournisseurs d'IA : quand ils sont épuisés, les IA passent leur tour ou votent au hasard, et un bandeau « IA injoignables » s'affiche.
 

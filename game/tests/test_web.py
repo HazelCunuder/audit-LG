@@ -174,6 +174,10 @@ class HomeWarningTests(SimpleTestCase):
     def test_home_warns_that_all_other_players_are_ai(self):
         self.assertContains(Client().get("/"), "tous les autres joueurs sont des IA")
 
+    def test_home_warns_about_the_cold_start(self):
+        # QUAL-10 : mise en veille de l'offre gratuite signalée aux joueurs.
+        self.assertContains(Client().get("/"), "jusqu'à une minute")
+
 
 class PrivacyPageTests(SimpleTestCase):
     def test_privacy_page_covers_rgpd_and_ai_act(self):

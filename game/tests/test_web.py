@@ -437,6 +437,25 @@ class PrivacyPageTests(SimpleTestCase):
         self.assertNotIn("quitter la page", body)
         self.assertNotIn("4 novembre 2026", body)
 
+    def test_privacy_page_describes_erasure_and_ip_retention_as_coded(self):
+        """RGPD-01 (suivi) : la page doit suivre RGPD-04 (effacement à l'abandon,
+        partie terminée gardée GAME_RETENTION_S) et SEC-02 (IP gardée une heure)."""
+        from django.conf import settings
+
+        from game import session as session_module
+
+        body = Client().get("/confidentialite/").content.decode()
+        self.assertIn(f"{session_module.DEFAULT_GAME_RETENTION_S // 60} minutes (écran de fin)", body)
+        self.assertIn(f"{session_module.max_game_duration_s() // 60:.0f} minutes", body)
+        self.assertIn(f"plus de {settings.IDLE_ABANDON_S:.0f} secondes", body)
+        self.assertEqual(session_module.DEFAULT_MAX_HUMAN_TIMEOUTS, 3)
+        self.assertIn("trois tours sans réponse", body)
+        self.assertEqual(session_module.START_WINDOW_S, 3600)
+        self.assertIn("pendant 1 heure", body)
+        # Affirmations devenues fausses depuis RGPD-04 et SEC-02.
+        self.assertNotIn("L'application ne les enregistre pas", body)
+        self.assertNotIn("jusqu'à ce qu'une nouvelle partie soit lancée", body)
+
     def test_privacy_page_names_recipients_and_transfer_safeguard(self):
         """RGPD-03 (art. 13.1.f) : destinataires, pays et mécanisme de transfert."""
         resp = Client().get("/confidentialite/")
@@ -469,7 +488,8 @@ class LegalNoticeTests(SimpleTestCase):
         resp = Client().get("/mentions-legales/")
         self.assertEqual(resp.status_code, 200)
         for text in ("Studio Test", "1 rue de l&#x27;Exemple", "Camille Exemple",
-                     "mailto:contact@example.org", "Render Services, Inc."):
+                     "mailto:contact@example.org", "Render Services, Inc.",
+                     "525 Brannan Street", "+1 415-319-8186"):
             self.assertContains(resp, text)
 
     def test_every_page_links_to_the_legal_notice(self):

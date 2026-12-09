@@ -1,0 +1,75 @@
+# Lancer depuis la racine du dépôt : python audit/preuves/scripts/verifications_complementaires.py  (SEC-02, RGPD-04, FON-06, FON-03, COUT-05, PERF-01)
+import os, sys, time, random, json
+sys.path.insert(0, os.getcwd())
+os.environ.update(DJANGO_SETTINGS_MODULE="config.settings", FAKE_AI="1", FAKE_AI_DELAY_S="0.01",
+                  PHASE_PAUSE_S="0.01", IDLE_ABANDON_S="0.5", DEBATE_DURATION_S="2", HUMAN_TIMEOUT_S="1")
+import django; django.setup()
+from django.test import Client
+from game.session import session
+
+# 1. Partie lancée par une simple requête POST, sans jamais ouvrir de WebSocket
+c = Client()
+r = c.post("/nouvelle-partie/", {"pseudo": "bot", "role": "aleatoire"})
+time.sleep(2.5)  # 5 fois le délai d'abandon
+busy = "Partie déjà en cours" in Client().get("/").content.decode()
+print(f"[SEC-02] après 5×IDLE_ABANDON_S sans WebSocket : partie en cours={session.running}, autre visiteur bloqué={busy}, minuteur armé={session._idle_timer is not None}")
+
+# 2. Après abandon, l'ancien propriétaire reste propriétaire (RGPD-04)
+session.abandon(); time.sleep(0.2)
+print(f"[RGPD-04] après abandon : owner conservé={session.owner is not None}, is_owner(ancien)={session.is_owner(session.owner)}")
+
+# 3. Personnalité toujours liée au même prénom (FON-06)
+from engine.roster import new_game
+seen = {}
+for s in range(300):
+    for p in new_game("x", rng=random.Random(s)).players.values():
+        if not p.is_human: seen.setdefault(p.pseudo, set()).add(p.personality)
+print("[FON-06] personnalités observées par prénom sur 300 parties :", {k: sorted(v) for k, v in seen.items()})
+
+# 4. Vote : relance si réponse invalide ? (FON-03)
+from engine.provider import request_with_retry
+class P:
+    n = 0
+    def get_action(self, pid, ctx): P.n += 1; return {"message": None, "action": {"type": "day_vote", "target": "Sarah"}}
+request_with_retry(P(), "ia_1", {}, attempts=2)
+print(f"[FON-03] réponse présente mais cible invalide : {P.n} appel(s), pas de relance")
+
+# 5. Client OpenRouter appelé sans clé (COUT-05)
+from agents.client import OpenRouterClient
+os.environ.pop("OPENROUTER_API_KEY", None)
+print("[COUT-05] clé OpenRouter sans variable :", OpenRouterClient(models=["m"]).api_key)
+
+# 6. Latence pire cas réelle 
+import requests
+from agents.client import GroqClient, FallbackClient
+clock = [0.0]
+class R:
+    def __init__(s, code, h=None): s.status_code, s.headers = code, h or {}
+    def json(s): return {}
+class Sess:
+    def post(s, url, json, headers, timeout):
+        if json["model"].endswith("a"):              # 1er modèle : 429 immédiat, retry-after 60
+            return R(429, {"retry-after": "60"})
+        clock[0] += timeout; raise requests.Timeout() # autres modèles : délai dépassé (15 s)
+sleep = lambda s: clock.__setitem__(0, clock[0] + s)
+mk = lambda cls: cls(models=["xa", "xb", "xc"], api_key="k", session=Sess(), sleep=sleep)
+try: FallbackClient([mk(GroqClient), mk(OpenRouterClient)]).complete("s", "u")
+except Exception: pass
+print(f"[PERF-01] pire cas d'UN tour d'IA (3 modèles par fournisseur) : {clock[0]:.0f} s")
+clock[0] = 0.0
+class Sess2(Sess):
+    def post(s, url, json, headers, timeout):
+        clock[0] += timeout; raise requests.Timeout()
+try: FallbackClient([GroqClient(models=list("abc"), api_key="k", session=Sess2(), sleep=sleep), OpenRouterClient(models=list("abc"), api_key="k", session=Sess2(), sleep=sleep)]).complete("s", "u")
+except Exception: pass
+print(f"[PERF-01] si tous les modèles dépassent le délai (pas de 429, donc pas d'attente) : {clock[0]:.0f} s")
+
+# 7. Contraste du bandeau « tous les autres joueurs sont des IA » (QUAL-07), formule WCAG 2
+import re
+css = open("game/styles/source.css", encoding="utf-8").read()
+couleur = re.search(r"--color-blood-light:\s*#([0-9a-fA-F]{6})", css).group(1)
+def luminance(hexa):
+    c = [int(hexa[i:i + 2], 16) / 255 for i in (0, 2, 4)]
+    c = [x / 12.92 if x <= 0.03928 else ((x + 0.055) / 1.055) ** 2.4 for x in c]
+    return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
+print(f"[QUAL-07] contraste #{couleur} sur fond noir : {(luminance(couleur) + 0.05) / 0.05:.2f}:1 (seuil WCAG AA : 4.5:1)")

@@ -24,6 +24,9 @@ class SessionTests(SimpleTestCase):
     def tearDown(self):
         session.abandon()
 
+    # Sans l'abandon pour inactivité (SEC-02), qui arrêterait cette partie au 3e délai dépassé :
+    # ce test vérifie que le moteur ne bloque jamais, même sans aucune réponse humaine.
+    @override_settings(MAX_HUMAN_TIMEOUTS=0)
     def test_full_game_runs_to_a_winner_even_if_human_never_answers(self):
         self.assertTrue(session.start("owner", "Alice"))
         self.assertTrue(wait_until(lambda: session.finished and not session.running))
@@ -96,6 +99,23 @@ class IdleAbandonTests(SimpleTestCase):
         time.sleep(0.4)
         self.assertTrue(session.running)
 
+    def test_clients_of_a_previous_game_do_not_count_for_the_new_one(self):
+        """SEC-01 : un onglet de l'ancienne partie ne maintient pas la nouvelle en vie,
+        et sa déconnexion ne la fait pas abandonner."""
+        session.start("alice", "Alice")
+        old_game = session.game_id
+        session.client_connected(old_game)
+        session.abandon()
+        session.start("bob", "Bob")
+        self.assertNotEqual(session.game_id, old_game)
+        self.assertEqual(session.clients, 0)
+
+        session.client_connected(session.game_id)
+        session.client_disconnected(old_game)  # l'onglet d'Alice se ferme
+        time.sleep(0.4)
+        self.assertTrue(session.running)
+        self.assertEqual(session.clients, 1)
+
     def test_game_kept_while_another_client_is_connected(self):
         session.start("owner", "Alice")
         session.client_connected()
@@ -140,6 +160,7 @@ class AIStatsTests(SimpleTestCase):
     def test_each_call_updates_the_model_and_cumulates_tokens(self):
         session.start("owner", "Alice")
         gen = session._gen
+        session.engine.state.phase = Phase.JOUR_DEBAT  # la nuit, le compteur est figé (FON-01)
         session._record_ai_call(gen, "vendor/model-a", {"prompt_tokens": 7, "completion_tokens": 3, "total_tokens": 10})
         session._record_ai_call(gen, "vendor/model-b", {"prompt_tokens": 4, "completion_tokens": 1})
         stats = session.snapshot()["ai_stats"]
@@ -152,14 +173,301 @@ class AIStatsTests(SimpleTestCase):
         session._record_ai_call(old_gen, "old", {"total_tokens": 99})
         self.assertEqual(session.snapshot()["ai_stats"]["total_tokens"], 0)
 
-    def test_stats_update_live_at_night_too(self):
-        # Badge de transparence pour l'humain, hors du jeu : il suit chaque appel,
-        # nuit comprise (avant, il restait figé sur « en attente d'un appel »).
+    def test_stats_frozen_at_night(self):
+        # FON-01 : la nuit, seuls les loups IA et la sorcière IA sont appelés. Le compteur
+        # ne doit pas bouger, sinon il révèle si la sorcière vit et ses potions restantes.
+        session.start("owner", "Alice")
+        gen = session._gen
+        session.engine.state.phase = Phase.JOUR_DEBAT
+        session._record_ai_call(gen, "jour", {"total_tokens": 10})
+        for phase in (Phase.NUIT_LOUPS, Phase.NUIT_SORCIERE):
+            session.engine.state.phase = phase
+            session._record_ai_call(gen, "nuit", {"total_tokens": 5})
+            self.assertEqual(session.snapshot()["ai_stats"], {"model": "jour", "calls": 1, "total_tokens": 10})
+
+    def test_night_calls_not_revealed_at_dawn(self):
+        # Publier le cumul au lever du jour trahirait aussi le nombre d'appels de la nuit.
+        session.start("owner", "Alice")
+        gen = session._gen
+        session.engine.state.phase = Phase.NUIT_SORCIERE
+        session._record_ai_call(gen, "nuit", {"total_tokens": 5})
+        session._record_ai_call(gen, "nuit", {"total_tokens": 5})
+        session.engine.state.phase = Phase.JOUR_DEBAT
+        self.assertEqual(session.snapshot()["ai_stats"]["calls"], 0)
+        session._record_ai_call(gen, "jour", {"total_tokens": 10})
+        self.assertEqual(session.snapshot()["ai_stats"], {"model": "jour", "calls": 1, "total_tokens": 10})
+
+    def test_full_total_shown_once_the_game_is_over(self):
         session.start("owner", "Alice")
         gen = session._gen
         session.engine.state.phase = Phase.NUIT_LOUPS
         session._record_ai_call(gen, "nuit", {"total_tokens": 5})
-        self.assertEqual(session.snapshot()["ai_stats"], {"model": "nuit", "calls": 1, "total_tokens": 5})
+        session.engine.state.phase = Phase.JOUR_VOTE
+        session._record_ai_call(gen, "jour", {"total_tokens": 10})
+        session.engine.state.phase = Phase.TERMINEE
+        self.assertEqual(session.snapshot()["ai_stats"], {"model": "jour", "calls": 2, "total_tokens": 15})
+
+
+@override_settings(FAKE_AI=True, FAKE_AI_DELAY_S=0.2, PHASE_PAUSE_S=0, HUMAN_TIMEOUT_S=5, DEBATE_DURATION_S=60,
+                   IDLE_ABANDON_S=0.1)
+class GhostGameTests(SimpleTestCase):
+    """SEC-02 : une partie lancée sans navigateur, ou laissée à l'abandon, ne tourne pas indéfiniment."""
+
+    def setUp(self):
+        session.abandon()
+        session.reset()
+        session.clients = 0
+
+    def tearDown(self):
+        session.abandon()
+        session.clients = 0
+
+    def test_game_without_any_client_is_abandoned(self):
+        session.start("owner", "Alice")
+        self.assertIsNotNone(session._idle_timer)
+        self.assertTrue(wait_until(lambda: not session.running, timeout=5))
+
+    def test_client_connecting_in_time_keeps_the_game(self):
+        session.start("owner", "Alice")
+        session.client_connected(session.game_id)
+        time.sleep(0.4)
+        self.assertTrue(session.running)
+
+    @override_settings(MAX_GAME_DURATION_S=0.3, IDLE_ABANDON_S=30)
+    def test_game_is_abandoned_after_its_maximum_duration(self):
+        session.start("owner", "Alice")
+        session.client_connected(session.game_id)
+        self.assertTrue(session.running)
+        self.assertTrue(wait_until(lambda: not session.running, timeout=5))
+
+    @override_settings(MAX_GAME_DURATION_S=0.3, IDLE_ABANDON_S=30)
+    def test_maximum_duration_timer_of_an_old_game_does_not_stop_the_new_one(self):
+        session.start("owner", "Alice")
+        with self.settings(MAX_GAME_DURATION_S=60):
+            session.start("owner", "Alice")
+        session.client_connected(session.game_id)
+        time.sleep(0.6)
+        self.assertTrue(session.running)
+
+    @override_settings(FAKE_AI_DELAY_S=0, HUMAN_TIMEOUT_S=0.05, IDLE_ABANDON_S=30, MAX_HUMAN_TIMEOUTS=3)
+    def test_game_is_abandoned_after_consecutive_human_timeouts(self):
+        session.start("owner", "Alice", Role.LOUP)  # le loup humain est sollicité dès la 1re nuit
+        session.client_connected(session.game_id)
+        human = session.human  # effacé de la session à l'abandon (RGPD-04)
+        self.assertTrue(wait_until(lambda: not session.running, timeout=10))
+        self.assertFalse(session.finished)  # arrêtée pour inactivité, pas arrivée au bout
+        self.assertGreaterEqual(human.consecutive_timeouts, 3)
+
+
+@override_settings(FAKE_AI=True, FAKE_AI_DELAY_S=0, PHASE_PAUSE_S=0, HUMAN_TIMEOUT_S=0.05, DEBATE_DURATION_S=5,
+                   MAX_HUMAN_TIMEOUTS=0, IDLE_ABANDON_S=30)
+class RetentionTests(SimpleTestCase):
+    """RGPD-04 : les données d'une partie ne restent pas en mémoire sans limite."""
+
+    def setUp(self):
+        session.abandon()
+        session.reset()
+
+    def tearDown(self):
+        session.abandon()
+
+    def _write_personal_data(self):
+        session.engine.state.main_room_log.append({"author": "human", "text": "J'habite rue des Lilas"})
+
+    def _assert_purged(self):
+        # Il ne reste qu'une copie anonymisée et inerte : aucune donnée personnelle.
+        self.assertTrue(session.purged)
+        self.assertFalse(session.active)
+        state = session.engine.state
+        self.assertEqual(state.players["human"].pseudo, "")
+        self.assertEqual(state.main_room_log, [])
+        self.assertEqual(state.wolf_room_log, [])
+        self.assertNotIn("Lilas", repr(state))
+        self.assertNotIn("Camille", repr(state))
+        self.assertIsNone(session.human)
+        self.assertIsNone(session.owner)
+        self.assertFalse(session.is_owner("owner"))
+        self.assertEqual(session.snapshot(), {"active": False})
+
+    def test_abandon_erases_the_game_immediately(self):
+        session.start("owner", "Camille Durand")
+        self._write_personal_data()
+        session.abandon()
+        self._assert_purged()
+
+    @override_settings(IDLE_ABANDON_S=0.1)
+    def test_automatic_abandon_erases_the_game(self):
+        session.start("owner", "Camille Durand")
+        self._write_personal_data()
+        self.assertTrue(wait_until(lambda: session.purged, timeout=5))
+        self._assert_purged()
+
+    @override_settings(GAME_RETENTION_S=0.3)
+    def test_finished_game_is_kept_for_the_end_screen_then_erased(self):
+        session.start("owner", "Camille Durand")
+        self.assertTrue(wait_until(lambda: session.finished and not session.running))
+        self.assertTrue(session.is_owner("owner"))  # écran de fin encore disponible
+        self.assertTrue(wait_until(lambda: session.purged, timeout=5))
+        self._assert_purged()
+
+    @override_settings(GAME_RETENTION_S=0.3)
+    def test_retention_timer_of_an_old_game_does_not_erase_the_new_one(self):
+        session.start("owner", "Camille Durand")
+        self.assertTrue(wait_until(lambda: session.finished and not session.running))
+        with self.settings(HUMAN_TIMEOUT_S=30):
+            session.start("owner", "Camille Durand", Role.LOUP)
+        time.sleep(0.6)
+        self.assertIsNotNone(session.engine)
+        self.assertTrue(session.running)
+
+    def test_game_thread_writing_after_the_purge_does_not_restore_data(self):
+        session.start("owner", "Camille Durand")
+        original = session.engine.state
+        session.abandon()
+        original.main_room_log.append({"author": "human", "text": "écrit après la purge"})
+        self.assertEqual(session.engine.state.main_room_log, [])
+
+    def test_new_game_after_a_purge_is_active(self):
+        session.start("owner", "Camille Durand")
+        session.abandon()
+        session.start("owner", "Alice")
+        self.assertFalse(session.purged)
+        self.assertTrue(session.active)
+        self.assertEqual(session.snapshot()["me"]["pseudo"], "Alice")
+
+    def test_late_ai_call_of_an_abandoned_game_is_ignored(self):
+        session.start("owner", "Alice")
+        gen = session._gen
+        session.abandon()
+        session._record_ai_call(gen, "tardif", {"total_tokens": 5})
+        self.assertEqual(session.ai_stats["calls"], 0)
+
+
+@override_settings(FAKE_AI=True, FAKE_AI_DELAY_S=0, PHASE_PAUSE_S=0, HUMAN_TIMEOUT_S=5, DEBATE_DURATION_S=5,
+                   IDLE_ABANDON_S=30)
+class LoggingTests(SimpleTestCase):
+    """QUAL-01 : erreurs et abandons sont journalisés, sans données personnelles."""
+
+    def setUp(self):
+        session.abandon()
+        session.reset()
+
+    def tearDown(self):
+        session.abandon()
+
+    def test_crash_of_the_game_loop_is_logged_and_shown_to_the_player(self):
+        from unittest import mock
+
+        from engine.engine import GameEngine
+        from game.session import INTERRUPTED_TEXT
+
+        with mock.patch.object(GameEngine, "run_night_cycle", side_effect=RuntimeError("bug simulé")), \
+                self.assertLogs("game.session", "ERROR") as logs:
+            session.start("owner", "Camille Durand")
+            game_id = session.game_id
+            self.assertTrue(wait_until(lambda: not session.running, timeout=5))
+        self.assertTrue(session.interrupted)
+        snap = session.snapshot()
+        self.assertTrue(snap["interrupted"])
+        self.assertEqual(snap["main_log"][-1]["text"], INTERRUPTED_TEXT)
+        output = "\n".join(logs.output)
+        self.assertIn(game_id, output)
+        self.assertIn("RuntimeError: bug simulé", output)  # trace complète pour le diagnostic
+        self.assertNotIn("Camille", output)
+
+    def test_normal_game_is_not_marked_interrupted(self):
+        session.start("owner", "Alice")
+        self.assertFalse(session.snapshot()["interrupted"])
+
+    def test_abandon_is_logged_with_its_reason_and_no_personal_data(self):
+        session.start("owner", "Camille Durand")
+        game_id = session.game_id
+        with self.assertLogs("game.session", "INFO") as logs:
+            session.abandon()
+        self.assertEqual(logs.output, [f"INFO:game.session:Partie {game_id} abandonnée : abandon par le joueur"])
+
+    @override_settings(IDLE_ABANDON_S=0.1)
+    def test_automatic_abandon_reason_is_logged(self):
+        with self.assertLogs("game.session", "INFO") as logs:
+            session.start("owner", "Alice")
+            self.assertTrue(wait_until(lambda: not session.running, timeout=5))
+        self.assertTrue(any("aucun client connecté" in line for line in logs.output))
+
+
+@override_settings(FAKE_AI=True, FAKE_AI_DELAY_S=0, PHASE_PAUSE_S=0, HUMAN_TIMEOUT_S=30, DEBATE_DURATION_S=1.5,
+                   IDLE_ABANDON_S=60, MAX_HUMAN_TIMEOUTS=0)
+class DebateDurationTests(SimpleTestCase):
+    """FON-04 : un humain qui ne répond pas ne prolonge pas le débat (délai humain 30 s, débat 1,5 s)."""
+
+    def setUp(self):
+        session.abandon()
+        session.reset()
+
+    def tearDown(self):
+        session.abandon()
+
+    def test_debate_ends_on_time_even_if_the_human_does_not_answer(self):
+        for _ in range(10):  # l'humain doit être vivant au débat (il peut être dévoré la 1re nuit)
+            session.start("owner", "Alice", Role.VILLAGEOIS)
+            self.assertTrue(wait_until(lambda: session.engine.state.phase == Phase.JOUR_DEBAT, timeout=5))
+            if session.engine.state.players["human"].alive:
+                break
+            session.abandon()
+        else:
+            self.skipTest("humain dévoré à chaque tirage")
+        start = time.monotonic()
+        self.assertTrue(wait_until(lambda: session.engine.state.phase != Phase.JOUR_DEBAT, timeout=10))
+        self.assertLess(time.monotonic() - start, 3)  # avant correction : 30 s (délai humain complet)
+
+
+@override_settings(FAKE_AI=True, FAKE_AI_DELAY_S=0, PHASE_PAUSE_S=0, HUMAN_TIMEOUT_S=30, DEBATE_DURATION_S=5,
+                   IDLE_ABANDON_S=60)
+class EventDrivenBroadcastTests(SimpleTestCase):
+    """QUAL-18 : l'état est diffusé sur changement, pas reconstruit toutes les 250 ms."""
+
+    def setUp(self):
+        session.abandon()
+        session.reset()
+        self.publishes = []
+        session.publish = lambda: self.publishes.append(time.monotonic())  # compte les diffusions du thread
+
+    def tearDown(self):
+        del session.publish
+        session.abandon()
+
+    def _start_waiting_for_the_human(self):
+        session.start("owner", "Alice", Role.LOUP)  # le loup humain est sollicité dès la 1re nuit
+        self.assertTrue(wait_until(lambda: session.human and session.human.pending, timeout=5))
+        time.sleep(0.3)
+
+    def test_no_rebuild_storm_while_nothing_changes(self):
+        self._start_waiting_for_the_human()
+        before = len(self.publishes)
+        time.sleep(2)
+        self.assertLessEqual(len(self.publishes) - before, 3)  # avant : 8 (toutes les 250 ms)
+
+    def test_a_signalled_change_is_broadcast_quickly(self):
+        self._start_waiting_for_the_human()
+        before = len(self.publishes)
+        t0 = time.monotonic()
+        session._notify()
+        self.assertTrue(wait_until(lambda: len(self.publishes) > before, timeout=2))
+        self.assertLess(self.publishes[before] - t0, 0.3)
+
+    def test_burst_of_changes_is_grouped(self):
+        self._start_waiting_for_the_human()
+        before = len(self.publishes)
+        for _ in range(20):
+            session._notify()
+        time.sleep(0.5)
+        self.assertLessEqual(len(self.publishes) - before, 3)
+
+    def test_broadcast_thread_stops_with_the_game(self):
+        self._start_waiting_for_the_human()
+        session.abandon()
+        time.sleep(0.3)
+        self.assertFalse([t for t in __import__("threading").enumerate()
+                          if t.name == "game-watch" and t.is_alive()])
 
 
 @override_settings(FAKE_AI=True, FAKE_AI_DELAY_S=0, PHASE_PAUSE_S=0, HUMAN_TIMEOUT_S=0.05, DEBATE_DURATION_S=5)

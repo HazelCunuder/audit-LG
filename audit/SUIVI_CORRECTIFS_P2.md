@@ -21,6 +21,34 @@ Ce document complète [`RAPPORT_AUDIT.md`](RAPPORT_AUDIT.md) et [`REPARTITION_TA
 
 Les commits sont listés du plus récent au plus ancien. Chaque entrée reprend le message de commit, puis le détail.
 
+### `resolve merge conflicts with dev`
+
+**Objet.** Intégrer à la branche P2 les correctifs déjà fusionnés dans `dev` (blocs P1, P3 et P4 : SEC-01, SEC-02, SEC-08, FON-01, FON-04, QUAL-01, QUAL-18, RGPD-01, RGPD-02, RGPD-04…).
+
+**Conflits résolus.**
+
+| Fichier | P2 (cette branche) | `dev` | Résolution |
+|---|---|---|---|
+| `game/providers.py`, en-tête | `MAX_MESSAGE_LEN` importé de `engine/models.py` (COUT-02) | `MAX_MESSAGE_LEN = 500` local, `MIN_HUMAN_TURN_S` (FON-04) | Une seule définition, celle du moteur ; `MIN_HUMAN_TURN_S` conservé ; un seul `logger` (le `import logging` était dupliqué). |
+| `RouterProvider.__init__` | paramètre `health` (COUT-01 : moment où le budget est épuisé) | paramètres `debate_time_left` (FON-04) et `on_turn` (QUAL-18) | Les trois paramètres. |
+| `MonitoredClient.complete` | disjoncteur (PERF-01) et budget épuisé (COUT-01), journaux en avertissement | une seule erreur quand l'IA devient injoignable, sans contenu de prompt (QUAL-01) ; avertissement au retour | Disjoncteur conservé. Son ouverture est journalisée en **erreur** (alerte QUAL-01), l'appel d'essai échoué en avertissement, la fermeture en avertissement « IA de nouveau joignable ». Seul le type d'erreur est journalisé, jamais son texte ni le prompt. |
+| `game/session.py` | `RouterProvider(..., health=...)` | `debate_time_left=..., on_turn=...` | Les trois arguments. |
+| `game/tests/test_session.py` | ajout de `AIBudgetTests` (COUT-01) en fin de fichier | test des appels de nuit réécrit (FON-01) et nouvelles classes (SEC-02, RGPD-04, QUAL-01, FON-04, QUAL-18) | Version de `dev`, plus `AIBudgetTests` à la fin. |
+
+**Tests adaptés, sans changer ce qu'ils vérifient.**
+- `game/tests/test_providers.py`, test QUAL-01 de `dev` : avec le disjoncteur, une IA rétablie n'est rappelée qu'après le délai d'attente (30 s). Le test avance une horloge simulée avant l'appel de retour. Il vérifie toujours une seule erreur, l'avertissement de retour et l'absence de contenu de prompt.
+- Test des transitions du disjoncteur (PERF-01) : niveaux mis à jour (ouverture en erreur, retour en avertissement).
+
+**Vérifications.**
+- 392 tests `pytest` et 163 tests Django, tous verts.
+- `ruff --select F` : aucun nom non défini ni import en double dans le code de l'application.
+- Preuves relancées après fusion :
+  - `[non reproduit]` pour COUT-02, FON-02, FON-03, FON-05, FON-09, ainsi que FON-04 et QUAL-18 de `dev` ;
+  - PERF-01 : 20 s par tour ;
+  - COUT-05 : 0 requête sans clé.
+
+---
+
 ### `fix(QUAL-14): remove unused cost report and document why messages stays`
 
 **Problème.** L'audit relevait deux codes inutilisés : `RoundCostTracker.report()`, appelé seulement par ses tests, et `django.contrib.messages`, configuré mais jamais utilisé par le jeu.

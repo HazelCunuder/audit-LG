@@ -110,3 +110,13 @@ def test_wolf_role_does_not_assume_the_ally_is_alive():
     wolf = ROLE_FRAGMENTS[Role.LOUP]
     assert "tant que ton allié loup est en vie" in wolf
     assert "Si ton allié est mort, tu choisis seul la victime." in wolf
+
+
+def test_general_rules_forbid_speaking_for_another_player():
+    """QUAL-19 : une IA a écrit dans son message une réplique d'un autre joueur."""
+    from agents.prompts import assemble_system_prompt
+    from engine.models import Role
+
+    prompt = assemble_system_prompt("Ines", Role.VILLAGEOIS, "stratege")
+    assert "Parle uniquement en ton nom" in prompt
+    assert "n'écris jamais de réplique à la place d'un autre joueur" in prompt

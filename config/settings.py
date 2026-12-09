@@ -158,8 +158,17 @@ DEBATE_DURATION_S = int(os.environ.get("DEBATE_DURATION_S", "180"))
 IDLE_ABANDON_S = float(os.environ.get("IDLE_ABANDON_S", "30"))
 PHASE_PAUSE_S = float(os.environ.get("PHASE_PAUSE_S", "2.5"))
 # FAKE_AI=1 : IA scriptée locale, pour tester l'interface sans clé OpenRouter.
-# Adresse affichée sur la page de confidentialité pour exercer ses droits (facultatif).
+# Adresse affichée sur les pages de confidentialité et de mentions légales pour
+# exercer ses droits. Obligatoire en production (contrôle `check --deploy`).
 PRIVACY_CONTACT_EMAIL = os.environ.get("PRIVACY_CONTACT_EMAIL", "")
+# Mentions légales (LCEN, art. 1-1) : éditeur, son adresse et directeur de la
+# publication. L'adresse et le directeur sont obligatoires en production.
+LEGAL_PUBLISHER = os.environ.get("LEGAL_PUBLISHER", "Studio Lanterne")
+LEGAL_PUBLISHER_ADDRESS = os.environ.get("LEGAL_PUBLISHER_ADDRESS", "")
+LEGAL_PUBLICATION_DIRECTOR = os.environ.get("LEGAL_PUBLICATION_DIRECTOR", "")
+# Âge minimum pour jouer (RGPD art. 8 ; 15 ans en France), affiché sur
+# l'accueil et la page de confidentialité. À confirmer par le studio.
+MINIMUM_AGE = int(os.environ.get("MINIMUM_AGE", "15"))
 FAKE_AI = os.environ.get("FAKE_AI", "0") == "1"
 FAKE_AI_DELAY_S = float(os.environ.get("FAKE_AI_DELAY_S", "0.4"))
 

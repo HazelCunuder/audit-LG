@@ -1,0 +1,48 @@
+{% extends "game/base.html" %}
+{% block title %}Mentions légales — Les Loups-Garous{% endblock %}
+{% block body %}
+<main class="mx-auto max-w-6xl px-4 py-10 sm:px-8">
+  <header class="mb-6 text-center">
+    <a href="{% url 'home' %}" class="logo-text text-4xl">Loups-Garous</a>
+    <h1 class="mt-4 font-display text-3xl text-cream">Mentions légales</h1>
+    <p class="mt-1 text-sm text-parchment/70">Loi n° 2004-575 du 21 juin 2004 pour la confiance dans l'économie numérique (LCEN), article 1-1</p>
+  </header>
+
+  <section class="panel mb-4 p-5">
+    <h2 class="mb-2 font-display text-xl text-ember">Éditeur du site</h2>
+    <ul class="list-disc space-y-1 pl-5 text-parchment/90">
+      <li><strong>Éditeur</strong> : {{ publisher }}</li>
+      {% if publisher_address %}<li><strong>Adresse</strong> : {{ publisher_address }}</li>{% endif %}
+      {% if contact_email %}<li><strong>Contact</strong> : <a class="text-ember underline" href="mailto:{{ contact_email }}">{{ contact_email }}</a></li>{% endif %}
+      {% if publication_director %}<li><strong>Directeur·rice de la publication</strong> : {{ publication_director }}</li>{% endif %}
+    </ul>
+  </section>
+
+  <section class="panel mb-4 p-5">
+    <h2 class="mb-2 font-display text-xl text-ember">Hébergeur</h2>
+    <ul class="list-disc space-y-1 pl-5 text-parchment/90">
+      <li><strong>Render Services, Inc.</strong></li>
+      <li>525 Brannan Street, Suite 300, San Francisco, CA 94107, États-Unis</li>
+      <li><a class="text-ember underline" href="https://render.com" rel="noopener noreferrer">render.com</a></li>
+    </ul>
+  </section>
+
+  <section id="regles" class="panel mb-4 p-5">
+    <h2 class="mb-2 font-display text-xl text-ember">Règles d'usage</h2>
+    <p class="text-parchment/90">En lançant une partie, tu t'engages à :</p>
+    <ul class="mt-2 list-disc space-y-1 pl-5 text-parchment/90">
+      <li>ne publier aucun propos haineux, discriminatoire, harcelant, violent hors du cadre du jeu, ni aucun contenu illégal ;</li>
+      <li>n'écrire aucune donnée personnelle (la tienne ou celle d'un tiers) dans ton pseudo ou le chat ;</li>
+      <li>ne pas tenter de détourner les IA de leur rôle (par exemple en leur donnant des instructions cachées).</li>
+    </ul>
+    <p class="mt-2 text-parchment/90">Les messages contenant des propos haineux sont refusés automatiquement ; ceux des IA sont masqués. Ce filtre est simple et peut se tromper : l'éditeur peut interrompre une partie qui ne respecte pas ces règles. Les messages des IA sont générés automatiquement et n'engagent pas l'éditeur.</p>
+  </section>
+
+  <section class="panel mb-4 p-5">
+    <h2 class="mb-2 font-display text-xl text-ember">Données personnelles</h2>
+    <p class="text-parchment/90">Le traitement de tes données et l'usage de l'intelligence artificielle sont décrits sur la page <a class="text-ember underline" href="{% url 'privacy' %}">Confidentialité et usage des données</a>.</p>
+  </section>
+
+  <p class="text-center"><a href="{% url 'home' %}" class="btn btn-primary inline-block">← Retour à l'accueil</a></p>
+</main>
+{% endblock %}

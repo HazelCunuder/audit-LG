@@ -52,11 +52,20 @@ class RecordingRandom(random.Random):
         super().shuffle(x)
 
 
-def test_new_game_draws_roles_and_pairings_from_two_independent_shuffles():
+def test_new_game_shuffles_roles_names_and_personalities_independently():
     rng = RecordingRandom(1)
     roster.new_game("Umberto", rng=rng)
-    assert sorted(rng.shuffle_lengths) == [5, 6]
-    assert len(rng.shuffle_lengths) == 2
+    assert sorted(rng.shuffle_lengths) == [5, 5, 6]
+
+
+def test_a_given_name_does_not_always_get_the_same_personality():
+    """FON-06 : sur 300 parties, Ines était toujours mauvaise joueuse."""
+    for name in roster.PRENOMS:
+        seen = set()
+        for seed in range(50):
+            state = roster.new_game("Umberto", rng=random.Random(seed))
+            seen |= {p.personality for p in state.players.values() if p.pseudo == name}
+        assert seen == set(roster.PERSONNALITES), name
 
 
 def test_new_game_gives_the_human_the_chosen_role():
@@ -75,3 +84,14 @@ def test_new_game_with_a_chosen_role_keeps_the_overall_role_counts():
 def test_new_game_without_a_chosen_role_is_still_random():
     roles = {roster.new_game("Umberto", rng=random.Random(s)).players["human"].role for s in range(30)}
     assert roles == {Role.LOUP, Role.SORCIERE, Role.VILLAGEOIS}
+
+
+def test_every_ai_name_has_a_grammatical_gender():
+    """QUAL-15 : prénoms et genre ont une seule source ; un prénom sans genre
+    recevrait sinon l'accord masculin par défaut sans qu'aucun test n'échoue."""
+    from agents import prompts
+
+    assert set(roster.GENRES) == set(roster.PRENOMS)
+    assert set(roster.GENRES.values()) <= {"f", "m"}
+    assert prompts.FEMININE_NAMES is roster.FEMININE_NAMES
+    assert roster.FEMININE_NAMES == {"Ines", "Sarah"}

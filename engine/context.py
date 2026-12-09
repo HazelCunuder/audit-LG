@@ -43,6 +43,10 @@ def build_context(
         # Seuls les loups voient leur salon privé.
         "wolf_room_log": state.wolf_room_log if is_wolf else None,
         "legal_action_types": legal_action_types,
+        # Ses propres actions de nuit secrètes (potions) : sans elles, une
+        # sorcière qui avait sauvé quelqu'un lisait « Personne n'est mort »
+        # sans savoir que c'était grâce à elle (FON-08). Jamais celles des autres.
+        "my_night_actions": [dict(a) for a in state.night_actions.get(player.id, [])],
     }
 
     # Information réservée à la sorcière, la nuit : qui les loups ont désigné.

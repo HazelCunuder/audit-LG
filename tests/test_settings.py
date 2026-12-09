@@ -2,6 +2,7 @@
 (les réglages sont lus une seule fois, à l'import)."""
 
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -45,15 +46,28 @@ def test_production_enables_https_settings():
     assert result.stdout.strip() == "True True True True ('HTTP_X_FORWARDED_PROTO', 'https') False"
 
 
+# Variables exigées en production par les mentions légales et la page de confidentialité (RGPD-01/02).
+PRODUCTION_ENV = {
+    "DJANGO_DEBUG": "0",
+    "DJANGO_SECRET_KEY": "cle-longue-et-aleatoire-" + "k3Yq9" * 10,
+    "DJANGO_ADMIN_URL": "gestion-test",
+    "PRIVACY_CONTACT_EMAIL": "contact@example.org",
+    "LEGAL_PUBLISHER_ADDRESS": "1 rue de l'Exemple, 75000 Paris",
+    "LEGAL_PUBLICATION_DIRECTOR": "Camille Exemple",
+}
+
+
 def test_check_deploy_has_no_security_warning():
     result = subprocess.run(
-        [sys.executable, "manage.py", "check", "--deploy", "--fail-level", "WARNING"],
+        [sys.executable, "manage.py", "check", "--deploy"],
         cwd=ROOT, capture_output=True, text=True,
-        env={**{k: v for k, v in os.environ.items() if not k.startswith("DJANGO_")},
-             "DJANGO_DEBUG": "0", "DJANGO_SECRET_KEY": "cle-longue-et-aleatoire-" + "k3Yq9" * 10,
-             "DJANGO_ADMIN_URL": "gestion-test"},
+        env={**{k: v for k, v in os.environ.items() if not k.startswith("DJANGO_")}, **PRODUCTION_ENV},
     )
-    assert result.returncode == 0, result.stdout + result.stderr
+    output = result.stdout + result.stderr
+    assert result.returncode == 0, output
+    # Seuls les contrôles de sécurité comptent ici : en CI, `assets/` (CSS Tailwind
+    # compilé) n'existe pas et staticfiles.W004 n'a rien à voir avec SEC-06.
+    assert not re.search(r"\((security|config)\.[EW]\d+\)", output), output
 
 
 def test_check_deploy_flags_the_default_admin_url():

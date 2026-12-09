@@ -260,3 +260,34 @@ def test_clients_share_one_http_session_by_default():
     """QUAL-05 : chaque partie créait deux sessions HTTP jamais fermées."""
     assert GroqClient(api_key="k").session is OpenRouterClient(api_key="k").session
     assert GroqClient(api_key="k").session is GroqClient(api_key="k").session
+
+
+# --- RGPD-03 : destinataires des données maîtrisés --------------------------
+
+def test_openrouter_requests_refuse_data_collection():
+    session = FakeSession([ok_response("ok")])
+    OpenRouterClient(models=["m/free"], api_key="k", session=session).complete("sys", "user")
+    assert session.requests[0]["json"]["provider"] == {"data_collection": "deny"}
+
+
+def test_groq_requests_do_not_carry_openrouter_preferences():
+    session = FakeSession([ok_response("ok")])
+    GroqClient(models=["m"], api_key="k", session=session).complete("sys", "user")
+    assert "provider" not in session.requests[0]["json"]
+
+
+def test_openrouter_refuses_random_routers_even_when_configured(monkeypatch):
+    monkeypatch.setenv("OPENROUTER_MODELS", "m/free,openrouter/free,openrouter/auto")
+    assert OpenRouterClient(api_key="k", session=FakeSession([])).models == ["m/free"]
+
+
+def test_shipped_configuration_does_not_use_the_random_router():
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[2]
+    for name in ("render.yaml", ".env.example"):
+        # Les lignes de liste de modèles sont celles qui citent un modèle « :free ».
+        model_lines = [line for line in (root / name).read_text().splitlines()
+                       if ":free" in line and not line.lstrip().startswith("#")]
+        assert model_lines, name
+        assert not any("openrouter/free" in line for line in model_lines), name

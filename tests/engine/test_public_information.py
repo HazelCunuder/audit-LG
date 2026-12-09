@@ -51,7 +51,8 @@ def test_votes_are_announced_publicly_before_the_result():
     )
     texts = [e["text"] for e in state.main_room_log if e["author"] is None]
     assert texts == [
-        "🗳️ Votes : Capucine → Sarah, Sarah → Ines, Benji → Sarah, Ines → Sarah.",
+        # Jour 1 : le vote commence après l'humain (rotation, FON-07).
+        "🗳️ Votes : Sarah → Ines, Benji → Sarah, Ines → Sarah, Capucine → Sarah.",
         "Sarah a été éliminé par le vote.",
     ]
 
@@ -62,3 +63,42 @@ def test_a_tie_is_announced():
         VoteFor({"human": "ia_1", "ia_1": "human", "ia_2": "ia_1", "ia_3": "human"}), is_time_up=lambda: True
     )
     assert state.main_room_log[-1] == {"author": None, "text": "Égalité : personne n'est éliminé aujourd'hui."}
+
+
+def test_votes_assigned_by_default_are_marked_in_the_announcement():
+    """IA-01 : un vote tiré au sort par le moteur ne passe pas pour une décision."""
+    state = make_state()
+    # ia_2 vise un joueur inexistant, deux fois : le moteur vote à sa place.
+    _engine(state).run_day_cycle(
+        VoteFor({"human": "ia_1", "ia_1": "ia_3", "ia_2": "personne", "ia_3": "ia_1"}), is_time_up=lambda: True
+    )
+    announcement = next(e["text"] for e in state.main_room_log if e["text"].startswith("🗳️"))
+    ballots = announcement.removeprefix("🗳️ Votes : ").rstrip(".").split(", ")
+    marked = [b for b in ballots if b.endswith("(vote par défaut)")]
+    assert len(marked) == 1 and marked[0].startswith("Benji → ")
+
+
+class NeverCalled:
+    def get_action(self, player_id, context):
+        raise AssertionError("aucun appel attendu")
+
+
+def test_no_debate_nor_vote_with_only_two_players_left():
+    """FON-10 : à 1 contre 1, le vote finit forcément à égalité."""
+    state = make_state()
+    state.players["ia_2"].alive = False
+    state.players["ia_3"].alive = False
+    eliminated, fallback = _engine(state).run_day_cycle(NeverCalled(), is_time_up=lambda: False)
+    assert (eliminated, fallback) == (None, [])
+    assert "Pas de vote aujourd'hui" in state.main_room_log[-1]["text"]
+
+
+def test_a_village_victory_without_survivors_is_announced():
+    state = make_state()
+    for p in state.players.values():
+        p.alive = False
+    engine = _engine(state)
+    assert engine.check_and_set_winner().value == "villageois"
+    assert "Plus personne n'est en vie" in state.main_room_log[-1]["text"]
+    engine.check_and_set_winner()
+    assert sum("Plus personne" in e["text"] for e in state.main_room_log) == 1

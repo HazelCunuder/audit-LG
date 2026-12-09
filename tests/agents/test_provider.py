@@ -291,3 +291,57 @@ def test_set_player_name_makes_the_human_readable_in_the_history():
                "main_room_log": [{"author": "human", "text": "bonjour"}]}
     provider.get_action("ia_1", context)
     assert '<message auteur="Capucine">bonjour</message>' in client.calls[0]["user_content"]
+
+
+def test_get_action_hides_hateful_ai_messages_but_keeps_the_action():
+    """SEC-07 : un modèle ne doit pas afficher de propos haineux au joueur."""
+    client = FakeClient(['{"message": "sale arabe", "action": {"type": "day_vote", "target": "ia_2"}}'])
+    provider = AIActionProvider(client, {"ia_1": "Ines"}, {"ia_1": Role.VILLAGEOIS}, {"ia_1": "stratege"})
+    result = provider.get_action("ia_1", _day_context("villageois", phase="jour_vote"))
+    assert result["message"] is None
+    assert result["action"] == {"type": "day_vote", "target": "ia_2"}
+
+
+def test_witch_prompt_reminds_her_own_potions_with_pseudos():
+    """FON-08 : « tu as sauvé Ethan », même si la cible est morte depuis."""
+    client = FakeClient(['{"message": null, "action": null}'])
+    provider = AIActionProvider(client, {"ia_2": "Fatima"}, {"ia_2": Role.SORCIERE}, {"ia_2": "stratege"})
+    context = {
+        **_day_context("sorciere"),
+        "dead_players": [{"id": "ia_3", "pseudo": "Ethan", "role": "loup"}],
+        "my_night_actions": [
+            {"cycle": 1, "type": "witch_heal", "target": "ia_1"},
+            {"cycle": 2, "type": "witch_poison", "target": "ia_3"},
+        ],
+    }
+    provider.get_action("ia_2", context)
+    content = client.calls[0]["user_content"]
+    assert "nuit 1 : tu as sauvé Fatima avec ta potion de soin" in content
+    assert "nuit 2 : tu as empoisonné Ethan" in content
+
+
+def test_no_night_action_line_without_actions():
+    client = FakeClient(['{"message": null, "action": null}'])
+    provider = AIActionProvider(client, {"ia_1": "Fatima"}, {"ia_1": Role.VILLAGEOIS}, {"ia_1": "stratege"})
+    provider.get_action("ia_1", _day_context("villageois"))
+    assert "actions secrètes" not in client.calls[0]["user_content"]
+
+
+# --- QUAL-13 : consignes en français -------------------------------------------
+
+def test_allowed_actions_are_described_in_french_not_as_a_python_list():
+    client = FakeClient(['{"message": null, "action": null}'])
+    provider = AIActionProvider(client, {"ia_1": "Fatima"}, {"ia_1": Role.VILLAGEOIS}, {"ia_1": "stratege"})
+    provider.get_action("ia_1", {**_day_context("villageois", "jour_vote"), "legal_action_types": ["day_vote"]})
+    content = client.calls[0]["user_content"]
+    assert '"day_vote" (voter pour éliminer un joueur)' in content
+    assert "['day_vote']" not in content
+
+
+def test_no_allowed_action_says_action_must_be_null():
+    client = FakeClient(['{"message": null, "action": null}'])
+    provider = AIActionProvider(client, {"ia_1": "Fatima"}, {"ia_1": Role.VILLAGEOIS}, {"ia_1": "stratege"})
+    provider.get_action("ia_1", {**_day_context("villageois"), "legal_action_types": []})
+    content = client.calls[0]["user_content"]
+    assert 'Aucune action à jouer ce tour-ci : "action" doit valoir null.' in content
+    assert "[]" not in content

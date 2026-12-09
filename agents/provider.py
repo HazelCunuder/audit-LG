@@ -21,6 +21,7 @@ import re
 from typing import Protocol
 
 from agents.client import LLMProviderError
+from agents.moderation import is_blocked
 from agents.prompts import assemble_system_prompt
 from agents.schema import ResponseParseError, parse_response
 from engine.models import Role
@@ -34,6 +35,16 @@ class CompletionClient(Protocol):
     FallbackClient, ou le MonitoredClient de game/providers.py qui les enveloppe."""
 
     def complete(self, system_prompt: str, user_content: str) -> str: ...
+
+# Description en français de chaque type d'action, à côté de la valeur exacte
+# attendue dans "type" : le prompt recevait sinon une liste Python brute
+# (« Actions autorisées : ['day_vote']. », ou « [] »), QUAL-13.
+ACTION_LABELS = {
+    "night_kill_target": "désigner la victime de la nuit",
+    "witch_heal": "utiliser ta potion de soin sur la cible des loups",
+    "witch_poison": "empoisonner un joueur avec ta potion de poison",
+    "day_vote": "voter pour éliminer un joueur",
+}
 
 
 class AIActionProvider:
@@ -132,6 +143,23 @@ class AIActionProvider:
         listed = ", ".join(f"{d['pseudo']} ({labels.get(d['role'], d['role'])})" for d in dead)
         return [f"Joueurs morts (rôle révélé) : {listed}."]
 
+    def _night_action_lines(self, context: dict) -> list[str]:
+        """Ses propres actions de nuit secrètes, que personne d'autre ne connaît."""
+        actions = context.get("my_night_actions") or []
+        if not actions:
+            return []
+        lookup = {p["id"]: p["pseudo"] for p in (context.get("dead_players") or [])}
+        lookup.update({p["id"]: p["pseudo"] for p in (context.get("alive_players") or [])})
+        labels = {
+            "witch_heal": "tu as sauvé {} avec ta potion de soin",
+            "witch_poison": "tu as empoisonné {}",
+        }
+        done = "; ".join(
+            f"nuit {a['cycle']} : " + labels.get(a["type"], a["type"] + " sur {}").format(self._pseudo(a["target"], lookup))
+            for a in actions
+        )
+        return [f"Tes actions secrètes des nuits passées (toi seul les connais) : {done}."]
+
     def _wolf_target_lines(self, context: dict, pseudo_lookup: dict[str, str]) -> list[str]:
         """Réservé à la sorcière : qui les loups ont désigné cette nuit."""
         target = context.get("wolf_target_tonight")
@@ -227,9 +255,16 @@ class AIActionProvider:
         legal_action_types = context.get("legal_action_types", [])
         example_id = alive_players[0]["id"] if alive_players else "ia_1"
         example_pseudo = alive_players[0]["pseudo"] if alive_players else "Fatima"
+        if legal_action_types:
+            actions = " ; ".join(
+                f'"{a}" ({ACTION_LABELS.get(a, a)})' for a in legal_action_types
+            )
+            allowed = f'Action possible ce tour-ci, à indiquer dans "type" : {actions}. '
+        else:
+            allowed = 'Aucune action à jouer ce tour-ci : "action" doit valoir null. '
         return (
-            f"Actions autorisées : {legal_action_types}. "
-            f'IMPORTANT : le champ "target" doit être exactement un identifiant seul, '
+            allowed
+            + f'IMPORTANT : le champ "target" doit être exactement un identifiant seul, '
             f'par exemple "{example_id}" — jamais "{example_id} ({example_pseudo})", '
             "jamais le pseudo, jamais de parenthèses ni de ponctuation ajoutée. "
             'Dans "message", en revanche, désigne toujours les joueurs par leur pseudo, '
@@ -246,6 +281,7 @@ class AIActionProvider:
         lines += self._room_lines(context, pseudo_lookup, player_id)
         lines.append(f"Joueurs vivants : {self._format_roster(alive_players)}.")
         lines += self._dead_lines(context)
+        lines += self._night_action_lines(context)
         lines += self._wolf_target_lines(context, pseudo_lookup)
         lines.append(self._scene_line(context, pseudo_lookup))
         lines.append(self._instructions_line(context, alive_players))
@@ -262,6 +298,10 @@ class AIActionProvider:
         message = response.get("message")
         if not message:
             return response
+        if is_blocked(message):
+            # SEC-07 : un modèle gratuit ne doit pas afficher de propos haineux au
+            # joueur. Le message est retiré, l'action éventuelle est conservée.
+            return {**response, "message": None}
         for player in context.get("alive_players", []):
             message = re.sub(rf"\b{re.escape(player['id'])}\b", player["pseudo"], message)
         return {**response, "message": message}

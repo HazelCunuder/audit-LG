@@ -50,6 +50,14 @@
       } else {
         const mine = e.author_id === me.id;
         const row = el("p", "rounded-lg px-3 py-1.5 " + (mine ? "msg-mine" : "inset"));
+        if (e.is_ai) {
+          // Marquage des messages générés par une IA (AI Act, art. 50).
+          const badge = el("span", "mr-1", "🤖");
+          badge.setAttribute("role", "img");
+          badge.setAttribute("aria-label", "IA");
+          badge.title = "Message généré par une IA";
+          row.append(badge);
+        }
         row.append(el("span", "font-display text-ember", e.author + " : "), document.createTextNode(e.text));
         container.append(row);
       }

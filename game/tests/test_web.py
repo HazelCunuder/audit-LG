@@ -125,6 +125,16 @@ class ViewTests(SimpleTestCase):
         self.assertTrue(session.purged)
         self.assertFalse(session.active)
 
+    def test_another_visitor_cannot_abandon_the_game(self):
+        """Seul le propriétaire peut abandonner : sinon n'importe qui interromprait
+        (et effacerait) la partie d'un autre (mutant M06 de la campagne QUAL-03)."""
+        owner, intruder = Client(), Client()
+        owner.post("/nouvelle-partie/", WOLF_ALICE)
+        intruder.post("/abandonner/")
+        self.assertTrue(session.running)
+        self.assertFalse(session.purged)
+        self.assertTrue(session.is_owner(owner.session["player_key"]))
+
     def test_no_resume_link_after_abandon(self):
         owner = Client()
         owner.post("/nouvelle-partie/", WOLF_ALICE)

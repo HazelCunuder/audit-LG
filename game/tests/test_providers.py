@@ -299,3 +299,140 @@ class AIHealthWithFallbackTests(SimpleTestCase):
             with self.assertRaises(LLMProviderError):
                 chain.complete("s", "u")
         self.assertTrue(health.down)
+
+
+class HumanInactivityTests(SimpleTestCase):
+    """SEC-02 : délais dépassés d'affilée -> joueur considéré comme parti."""
+
+    def test_on_inactive_called_after_n_consecutive_timeouts(self):
+        calls = []
+        human = HumanProvider(0.01, max_consecutive_timeouts=2, on_inactive=lambda: calls.append(1))
+        human.ask(("k", 1), dict(VOTE))
+        self.assertEqual(calls, [])
+        human.ask(("k", 2), dict(VOTE))
+        self.assertEqual(calls, [1])
+
+    def test_an_answer_resets_the_count(self):
+        calls = []
+        human = HumanProvider(1, max_consecutive_timeouts=2, on_inactive=lambda: calls.append(1))
+        human.timeout_s = 0.01
+        human.ask(("k", 1), dict(VOTE))
+        human.timeout_s = 1
+
+        def answer():
+            while human.pending is None:
+                time.sleep(0.005)
+            human.submit(human.pending["id"], {"target": "ia_1"})
+
+        t = threading.Thread(target=answer)
+        t.start()
+        self.assertIsNotNone(human.ask(("k", 2), dict(VOTE)))
+        t.join()
+        self.assertEqual(human.consecutive_timeouts, 0)
+        human.timeout_s = 0.01
+        human.ask(("k", 3), dict(VOTE))
+        self.assertEqual(calls, [])
+
+    def test_disabled_by_default(self):
+        human = HumanProvider(0.01)
+        for i in range(5):
+            human.ask(("k", i), dict(VOTE))
+        self.assertEqual(human.consecutive_timeouts, 5)  # compté, mais aucun abandon demandé
+
+
+class MalformedAnswerTests(SimpleTestCase):
+    """SEC-08 : une saisie mal formée renvoie une erreur, jamais une exception."""
+
+    def test_non_string_targets_are_refused(self):
+        for target in (["ia_1"], {"id": "ia_1"}, 1, 1.5, True):
+            response, error = build_response(dict(VOTE), {"target": target})
+            self.assertIsNone(response, target)
+            self.assertEqual(error, "Choisis une cible dans la liste.")
+
+    def test_valid_target_still_accepted(self):
+        response, error = build_response(dict(VOTE), {"target": "ia_1"})
+        self.assertIsNone(error)
+        self.assertEqual(response["action"], {"type": "day_vote", "target": "ia_1"})
+
+
+class AIDownAlertTests(SimpleTestCase):
+    """QUAL-01 : une seule alerte quand l'IA devient injoignable, sans contenu de prompt."""
+
+    def test_error_logged_once_when_ai_goes_down_then_recovery_logged(self):
+        from agents.client import LLMProviderError
+        from game.providers import AIHealth, MonitoredClient
+
+        class Flaky:
+            fail = True
+
+            def complete(self, system_prompt, user_content):
+                if self.fail:
+                    raise LLMProviderError("tous les modèles ont échoué")
+                return "{}"
+
+        inner, health = Flaky(), AIHealth()
+        client = MonitoredClient(inner, health)
+        with self.assertLogs("game.providers", "WARNING") as logs:
+            for _ in range(4):
+                with self.assertRaises(LLMProviderError):
+                    client.complete("prompt système secret", "message du joueur")
+            inner.fail = False
+            client.complete("prompt système secret", "message du joueur")
+        errors = [line for line in logs.output if line.startswith("ERROR")]
+        self.assertEqual(len(errors), 1)  # une alerte au passage à « injoignable », pas à chaque échec
+        self.assertTrue(any(line.startswith("WARNING") and "de nouveau joignable" in line for line in logs.output))
+        self.assertNotIn("secret", "\n".join(logs.output))
+        self.assertNotIn("joueur", "\n".join(logs.output))
+
+
+DEBATE_CONTEXT = {"phase": "jour_debat", "alive_players": [], "legal_action_types": []}
+
+
+class DebateTimeLimitTests(SimpleTestCase):
+    """FON-04 : un tour humain ne prolonge pas le débat au-delà de sa durée annoncée."""
+
+    class _Human:
+        def __init__(self):
+            self.calls = []
+
+        def ask(self, key, pending, timeout_s=None):
+            self.calls.append(timeout_s)  # renvoie None, comme un délai dépassé
+
+    def _router(self, time_left):
+        engine = GameEngine(rng=random.Random(1))
+        engine.start("Umberto", Role.VILLAGEOIS)
+        human = self._Human()
+        router = RouterProvider(engine, _StubAI(), human, threading.Event(), debate_time_left=lambda: time_left)
+        return router, human
+
+
+    def test_debate_turn_is_capped_to_the_remaining_time(self):
+        router, human = self._router(12.5)
+        router.get_action("human", dict(DEBATE_CONTEXT))
+        self.assertEqual(human.calls, [12.5])
+
+    def test_no_turn_when_the_debate_is_almost_over(self):
+        router, human = self._router(0.4)
+        self.assertIsNone(router.get_action("human", dict(DEBATE_CONTEXT)))
+        self.assertEqual(human.calls, [])
+
+    def test_vote_is_not_capped(self):
+        router, human = self._router(0.4)
+        router.get_action("human", {"phase": "jour_vote", "alive_players": [], "legal_action_types": ["day_vote"]})
+        self.assertEqual(human.calls, [None])
+
+    def test_shortened_timeout_is_applied_and_shown_to_the_player(self):
+        human = HumanProvider(30)
+        seen = []
+        human._on_change = lambda: seen.append(human.pending)
+        start = time.monotonic()
+        human.ask(("k",), dict(VOTE), timeout_s=0.2)
+        self.assertLess(time.monotonic() - start, 2)
+        self.assertLess(seen[0]["deadline"] - time.time(), 1)  # compte à rebours affiché = temps restant
+
+    def test_timeout_cut_by_the_end_of_the_debate_is_not_inactivity(self):
+        calls = []
+        human = HumanProvider(30, max_consecutive_timeouts=1, on_inactive=lambda: calls.append(1))
+        human.ask(("k", 1), dict(VOTE), timeout_s=0.01)
+        self.assertEqual(human.consecutive_timeouts, 0)
+        self.assertEqual(calls, [])

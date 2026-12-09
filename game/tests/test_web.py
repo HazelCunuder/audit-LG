@@ -248,3 +248,27 @@ class SelfHostedFontsTests(SimpleTestCase):
 
         for name in ("lilita-one-latin.woff2", "nunito-latin.woff2"):
             self.assertIsNotNone(finders.find(f"game/fonts/{name}"), name)
+
+
+class ContrastTests(SimpleTestCase):
+    """QUAL-07 : le bandeau « tous les autres joueurs sont des IA » (AI Act)
+    utilise --color-blood-light sur fond noir ; WCAG 2 AA exige 4,5:1."""
+
+    @staticmethod
+    def _luminance(hexa: str) -> float:
+        channels = [int(hexa[i:i + 2], 16) / 255 for i in (0, 2, 4)]
+        channels = [c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4 for c in channels]
+        return 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2]
+
+    def _ratio(self, fg: str, bg: str) -> float:
+        high, low = sorted((self._luminance(fg), self._luminance(bg)), reverse=True)
+        return (high + 0.05) / (low + 0.05)
+
+    def test_ai_warning_colour_meets_wcag_aa_on_black_and_ink(self):
+        import re
+        from pathlib import Path
+
+        css = (Path(__file__).resolve().parents[1] / "styles" / "source.css").read_text(encoding="utf-8")
+        colour = lambda name: re.search(rf"--color-{name}:\s*#([0-9a-fA-F]{{6}})", css).group(1)
+        for background in ("000000", colour("ink")):
+            self.assertGreaterEqual(self._ratio(colour("blood-light"), background), 4.5, background)

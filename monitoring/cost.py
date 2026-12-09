@@ -1,7 +1,7 @@
 """Suivi du coût en jetons (tokens) par manche de jeu, enregistré en base.
 
 Une manche = un cycle du moteur (nuit + jour, `GameState.cycle`). Chaque appel
-LLM réussi rapporte son `usage` (renvoyé par l'API façon OpenAI) ; on ajoute
+LLM facturé rapporte son `usage` (renvoyé par l'API façon OpenAI) ; on ajoute
 ses jetons à la ligne `RoundCost` de la manche en cours. L'écriture a lieu à
 chaque appel, pour qu'une partie abandonnée garde quand même ses chiffres.
 

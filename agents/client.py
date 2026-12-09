@@ -1,8 +1,11 @@
+import logging
 import os
 import threading
 import time
 
 import requests
+
+logger = logging.getLogger(__name__)
 
 OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
 # Un quota par minute se libère toujours en moins d'une minute. Au-delà, le
@@ -10,6 +13,11 @@ OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
 # d'attendre, on passe au fournisseur suivant.
 MAX_RATE_LIMIT_WAIT_S = 60.0
 GROQ_URL = "https://api.groq.com/openai/v1/chat/completions"
+# Plafond de jetons produits par réponse, raisonnement compris (COUT-02). Une
+# réponse attendue (message de 500 caractères au plus + action) tient en moins
+# de 200 jetons ; la marge couvre le raisonnement réduit des modèles qui ne
+# peuvent pas le désactiver (gpt-oss en effort « low »).
+MAX_OUTPUT_TOKENS = 400
 
 
 class LLMProviderError(Exception):
@@ -58,6 +66,11 @@ class _ChatCompletionClient:
     # Champs ajoutés à chaque requête (préférences propres au fournisseur).
     EXTRA_PAYLOAD: dict = {}
 
+    def _generation_params(self, model: str) -> dict:
+        """Paramètres de génération propres au fournisseur et au modèle (COUT-02) :
+        plafond de jetons produits et effort de raisonnement minimal."""
+        return {}
+
     def __init__(
         self,
         models: list[str] | None = None,
@@ -76,9 +89,9 @@ class _ChatCompletionClient:
         self.api_key = api_key if api_key is not None else os.environ.get(self.API_KEY_ENV_VAR)
         self.timeout = timeout
         self.session = session if session is not None else requests.Session()
-        # Rappel optionnel recevant le dict `usage` (jetons) de chaque appel réussi.
+        # Rappel optionnel recevant le dict `usage` (jetons) de chaque appel facturé (réponse 200, même coupée).
         self.on_usage = on_usage
-        # Rappel optionnel (modèle réellement utilisé, usage) de chaque appel réussi.
+        # Rappel optionnel (modèle réellement utilisé, usage) de chaque appel facturé (réponse 200, même coupée).
         self.on_call = on_call
         self._sleep = sleep
         # Attente demandée par le dernier refus pour quota par minute (429), sinon None.
@@ -94,6 +107,7 @@ class _ChatCompletionClient:
                     {"role": "user", "content": user_content},
                 ],
                 **self.EXTRA_PAYLOAD,
+                **self._generation_params(model),
             },
             headers={"Authorization": f"Bearer {self.api_key}"},
             timeout=self.timeout,
@@ -118,13 +132,26 @@ class _ChatCompletionClient:
             return None
         try:
             body = response.json()
-            content = body["choices"][0]["message"]["content"]
+            choice = body["choices"][0]
+            content = choice["message"]["content"]
         except (KeyError, IndexError, TypeError, ValueError):
             return None
-        if not isinstance(content, str):
-            return None
+        # Les jetons ont été consommés : on les compte (suivi des coûts, budget de la
+        # partie, badge du joueur) même si la réponse est inutilisable.
         self._report_usage(body)
         self._report_call(model, body)
+        if not isinstance(content, str):
+            return None
+        if choice.get("finish_reason") == "length":
+            # Réponse coupée par MAX_OUTPUT_TOKENS : le JSON est tronqué, le tour
+            # serait perdu. On laisse le modèle suivant répondre. Le journal permet
+            # de vérifier en production que le plafond n'est pas trop bas.
+            usage = body.get("usage") if isinstance(body.get("usage"), dict) else {}
+            logger.warning(
+                "Réponse de %s coupée par la limite de %d jetons (%s jetons produits) : modèle suivant.",
+                model, MAX_OUTPUT_TOKENS, usage.get("completion_tokens", "?"),
+            )
+            return None
         return content
 
     def _report_usage(self, body) -> None:
@@ -201,6 +228,11 @@ class OpenRouterClient(_ChatCompletionClient):
     EXCLUDED_MODELS = frozenset({"openrouter/free", "openrouter/auto"})
     EXTRA_PAYLOAD = {"provider": {"data_collection": "deny"}}
 
+    def _generation_params(self, model: str) -> dict:
+        # `reasoning.effort: none` désactive le raisonnement des modèles qui en ont un ;
+        # OpenRouter compte le raisonnement, même masqué, dans `max_tokens`.
+        return {"max_tokens": MAX_OUTPUT_TOKENS, "reasoning": {"effort": "none"}}
+
 
 class GroqClient(_ChatCompletionClient):
     """Fournisseur principal : API compatible OpenAI, palier gratuit sans carte
@@ -212,6 +244,18 @@ class GroqClient(_ChatCompletionClient):
     API_KEY_ENV_VAR = "GROQ_API_KEY"
     ERROR_CLS = GroqError
     DEFAULT_MODELS = ("qwen/qwen3.8-27b", "openai/gpt-oss-120b", "openai/gpt-oss-20b")
+
+    def _generation_params(self, model: str) -> dict:
+        # `max_tokens` est déprécié chez Groq au profit de `max_completion_tokens`.
+        # L'effort de raisonnement n'est accepté que par les modèles qui raisonnent,
+        # avec des valeurs propres à chaque famille : on ne l'envoie qu'à celles-ci.
+        params = {"max_completion_tokens": MAX_OUTPUT_TOKENS}
+        name = model.lower()
+        if "gpt-oss" in name:
+            params["reasoning_effort"] = "low"  # ne peut pas être désactivé
+        elif "qwen3" in name:
+            params["reasoning_effort"] = "none"
+        return params
 
 
 class FallbackClient:

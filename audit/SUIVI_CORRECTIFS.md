@@ -19,6 +19,55 @@ Ce document complète [`RAPPORT_AUDIT.md`](RAPPORT_AUDIT.md) et [`REPARTITION_TA
 
 Les commits sont listés du plus récent au plus ancien. Chaque entrée reprend le message de commit, puis le détail.
 
+### `fix(COUT-02): borner la taille des réponses des IA`
+
+**Problème.** Les réponses des IA n'avaient aucune limite :
+- **Taille des messages** : un message d'IA de n'importe quelle longueur était accepté (10 000 caractères dans la preuve de l'audit), affiché tel quel, puis renvoyé dans le prompt de toutes les IA pendant le reste de la partie. Le message de l'humain, lui, était déjà limité à 500 caractères.
+- **Paramètres des requêtes** : elles ne fixaient ni plafond de jetons produits, ni effort de raisonnement. Mesuré en réel, `gpt-oss` produisait ≈ 270 jetons par tour, dont ≈ 240 de raisonnement, pour un message de 40 à 60 caractères.
+
+**Changements.**
+
+| Zone | Fichiers | Changement |
+|---|---|---|
+| Limite commune | `engine/models.py`, `game/providers.py` | `MAX_MESSAGE_LEN = 500` défini une seule fois dans le moteur. La même fonction de coupe s'applique à l'humain et aux IA (pour l'humain, la zone de saisie limite déjà à 500 : c'est un filet de sécurité). |
+| Messages trop longs | `agents/schema.py` | `truncate_message` garde les phrases complètes qui tiennent dans les 500 caractères, sans « … » ; la typographie française est prise en compte (« Tu mens ! »), et « 3.14 » ne compte pas comme une fin de phrase. Sans fin de phrase assez loin (au moins la moitié de la limite), coupe sur une fin de mot terminée par « … ». L'action éventuelle est conservée. |
+| Consigne | `agents/prompts.py` | Le format de réponse indique « 500 caractères au plus », pour que la coupe reste exceptionnelle. |
+| Requêtes Groq | `agents/client.py` | `max_completion_tokens: 400` (`max_tokens` est déprécié chez Groq). Effort de raisonnement minimal selon la famille du modèle : `low` pour `gpt-oss` (qui ne peut pas le désactiver), `none` pour `qwen3`, rien pour les modèles qui ne raisonnent pas (le paramètre y serait refusé). |
+| Requêtes OpenRouter | `agents/client.py` | `max_tokens: 400` et `reasoning: {effort: none}` ; la préférence `data_collection: deny` (RGPD-03) est conservée. |
+| Réponse coupée | `agents/client.py`, `game/session.py`, `monitoring/cost.py` | Une réponse arrêtée par le plafond (`finish_reason = length`) contient un JSON tronqué : elle est traitée comme un échec du modèle, et le suivant répond. Ses jetons sont comptés partout où ils sont facturés : suivi des coûts, budget de la partie (COUT-01) et badge de jetons affiché au joueur. Un avertissement est journalisé (modèle, jetons produits, sans contenu) pour vérifier en production que le plafond n'est pas trop bas. |
+| Preuve | `audit/preuves/scripts/cout02_sortie_reelle.py`, `audit/preuves/README.md` | Nouveau script de mesure réelle : jetons produits par chaque modèle configuré pour un même tour de débat, raisonnement compris, avec une requête par modèle au plus. |
+
+**Pourquoi 400 jetons et pas 300.** Une réponse complète (message de 500 caractères et action) tient en moins de 200 jetons. La marge couvre le raisonnement réduit de `gpt-oss` (9 à 14 jetons mesurés en effort `low`) et les messages longs. Un plafond plus serré risquerait de couper des réponses valides : un tour perdu coûte plus cher que les quelques jetons économisés.
+
+**Pourquoi couper plutôt que refuser un message trop long.** Ce cas ne survient qu'en cas de dérive d'un modèle : les messages réels font 34 à 115 caractères. Refuser la réponse ferait perdre le message **et** l'action, l'appel déjà payé, et le tour de parole, qui compte davantage avec le plafond de 2 tours (COUT-01). Refuser seulement le message rendrait l'IA muette. Redemander une réponse plus courte coûterait un appel de plus. Couper à la dernière phrase complète ne retire que la fin, presque toujours la partie qui dérive.
+
+**Tests.**
+- 269 tests `pytest` et 101 tests Django, tous verts.
+- Nouveaux tests :
+  - paramètres envoyés à chaque famille de modèles Groq et à OpenRouter ;
+  - réponse coupée comptée (budget, suivi, badge), journalisée, puis remplacée par le modèle suivant ;
+  - coupe à la dernière phrase complète, guillemets français, nombre à virgule, fin de phrase trop précoce, mot géant, message de 500 caractères intact, action conservée ;
+  - même règle pour le message de l'humain ;
+  - consigne de longueur dans le prompt.
+- Les nouveaux tests échouent sur le code précédent.
+
+**Mesures.**
+
+| Preuve | Avant | Après |
+|---|---|---|
+| `agents_sorties_non_controlees.py`, message d'IA le plus long publié | 10 000 caractères | 496 caractères (`[non reproduit]`) |
+| `cout02_sortie_reelle.py`, `openai/gpt-oss-120b` | 277 jetons de sortie (raisonnement 242), 1,4 s | 48 jetons (raisonnement 14), 0,4 s |
+| `cout02_sortie_reelle.py`, `openai/gpt-oss-20b` | 266 jetons de sortie (raisonnement 238), 0,7 s | 35 jetons (raisonnement 9), 0,4 s |
+| `cout02_sortie_reelle.py`, `qwen/qwen3.8-27b` | 43 jetons de sortie, 0,4 s | 47 jetons, 0,5 s (ce modèle ne raisonnait déjà pas) |
+
+Toutes les réponses mesurées après correction sont du JSON valide, sans coupure (`finish_reason = stop`).
+
+**Limites connues.**
+- Les paramètres OpenRouter n'ont pas pu être vérifiés en réel : les deux modèles gratuits ont répondu 429 (quota du compte atteint). Ils suivent la documentation d'OpenRouter, qui ignore `reasoning` pour les modèles qui ne raisonnent pas. À revérifier avec `cout02_sortie_reelle.py --openrouter` quand le quota sera revenu.
+- Une seule mesure par modèle : les chiffres donnent un ordre de grandeur, pas une moyenne.
+
+---
+
 ### `fix(COUT-01): plafonner le débat et budgéter les jetons par partie`
 
 **Problème.** Le débat de jour ne s'arrêtait qu'à la fin des 180 s, ou si tous les joueurs passaient leur tour. Dès que l'humain était éliminé, plus rien ne ralentissait la boucle : les IA se répondaient à la vitesse du fournisseur. Un seul débat coûtait environ 300 appels et 1,5 million de jetons, de quoi épuiser le quota gratuit partagé par tous les joueurs.

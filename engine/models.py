@@ -4,6 +4,11 @@ from dataclasses import dataclass, field
 from enum import Enum
 
 
+# Longueur maximale d'un message dans le chat, humain comme IA (COUT-02) :
+# au-delà, le message gonfle l'affichage et le coût de tous les appels suivants.
+MAX_MESSAGE_LEN = 500
+
+
 class Role(str, Enum):
     LOUP = "loup"
     SORCIERE = "sorciere"

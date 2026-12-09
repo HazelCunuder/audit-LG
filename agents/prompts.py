@@ -52,7 +52,7 @@ Règles générales, à respecter dans toutes tes réponses :
 
 Format de réponse, obligatoire, sans texte autour :
 {{"message": "...", "action": {{"type": "...", "target": "..."}} ou null}}
-- "message" : ce que tu dis dans le chat, ou null si tu ne dis rien ce tour-ci.
+- "message" : ce que tu dis dans le chat (500 caractères au plus), ou null si tu ne dis rien ce tour-ci.
 - "action" : l'action de jeu choisie, uniquement si la phase en cours t'en demande une (sinon null). Les types d'action valides pour ton rôle et la phase courante te sont précisés à chaque tour, avec la scène, les joueurs vivants et l'historique des salons auxquels tu as accès."""
 
 

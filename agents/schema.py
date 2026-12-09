@@ -8,7 +8,7 @@ est vérifiée plus tard par engine/actions.py.
 import json
 import re
 
-from engine.models import ActionType
+from engine.models import MAX_MESSAGE_LEN, ActionType
 
 
 class ResponseParseError(Exception):
@@ -65,7 +65,41 @@ def parse_response(raw_text: str) -> dict:
     # l'est pas.
     if message and _is_dominated_by_chinese(message):
         return {**data, "message": None}
+    if message and len(message) > MAX_MESSAGE_LEN:
+        return {**data, "message": truncate_message(message)}
     return data
+
+
+# Fin de phrase : ponctuation finale, éventuellement suivie de guillemets ou d'une parenthèse
+# fermants, avec l'espace (insécable ou non) que la typographie française met avant « ».
+_SENTENCE_END = re.compile(r"[.!?…]+(?:[ \u00a0\u202f]*[»”\"')])*")
+
+
+def truncate_message(message: str, limit: int = MAX_MESSAGE_LEN) -> str:
+    """Ramène un message trop long à `limit` caractères au plus (COUT-02).
+
+    On garde les phrases complètes qui tiennent dans la limite : le message
+    reste naturel et seule la fin, presque toujours une dérive du modèle
+    (répétitions, emballement), est retirée. S'il n'y a pas de fin de phrase
+    assez loin (une seule phrase géante), on coupe sur une fin de mot et on
+    termine par « … » pour signaler que la suite manque.
+    """
+    if len(message) <= limit:
+        return message
+    window = message[:limit]
+    sentence_ends = [
+        m.end() for m in _SENTENCE_END.finditer(window)
+        # Une vraie fin de phrase est suivie d'un espace dans le message d'origine
+        # (« 3.14 » ou « etc.) » au milieu d'un mot ne comptent pas).
+        if m.end() < len(message) and message[m.end()].isspace()
+    ]
+    if sentence_ends and sentence_ends[-1] >= limit // 2:
+        return window[: sentence_ends[-1]].rstrip()
+    cut = message[: limit - 1]
+    space = cut.rfind(" ")
+    if space > limit // 2:  # éviter de perdre la moitié du message sur un mot géant
+        cut = cut[:space]
+    return cut.rstrip(" ,;:.-") + "…"
 
 
 def _validate_action(action) -> None:

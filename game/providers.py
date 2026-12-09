@@ -16,11 +16,10 @@ import uuid
 from agents.moderation import is_blocked
 import logging
 
-from engine.models import Phase
+from engine.models import MAX_MESSAGE_LEN, Phase
 
 logger = logging.getLogger(__name__)
 
-MAX_MESSAGE_LEN = 500
 BLOCKED_MESSAGE_ERROR = "Ce message ne respecte pas les règles d'usage du jeu : reformule-le sans propos haineux."
 NIGHT_PHASES = {Phase.NUIT_LOUPS.value, Phase.NUIT_SORCIERE.value}
 
@@ -91,7 +90,11 @@ def _clean_message(payload: dict) -> str | None:
     text = payload.get("message")
     if not isinstance(text, str):
         return None
-    text = " ".join(text.split())[:MAX_MESSAGE_LEN]
+    from agents.schema import truncate_message
+
+    # Même règle que pour les IA (COUT-02) : la zone de saisie limite déjà à
+    # MAX_MESSAGE_LEN, cette coupe ne sert que de filet de sécurité.
+    text = truncate_message(" ".join(text.split()), MAX_MESSAGE_LEN)
     return text or None
 
 
@@ -321,7 +324,7 @@ def build_ai_provider(state, fake: bool, fake_delay_s: float = 0.4, health: AIHe
                       on_usage=None, on_call=None, token_budget: int | None = None):
     """IA réelle (Groq, avec repli OpenRouter) ou scriptée, selon la configuration.
 
-    `on_usage` (optionnel) reçoit l'usage en jetons de chaque appel LLM réussi ;
+    `on_usage` (optionnel) reçoit l'usage en jetons de chaque appel LLM facturé ;
     `on_call` (optionnel) reçoit en plus le modèle réellement utilisé."""
     if fake:
         return FakeAIProvider(delay_s=fake_delay_s)

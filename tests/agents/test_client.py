@@ -359,3 +359,80 @@ def test_default_budget_leaves_room_for_a_normal_game():
     # Mesure du 9 déc. 2026 (cout_mesure_partie.py, 40 parties) : au plus ≈ 57 000
     # jetons d'entrée et 36 appels par partie avec le débat plafonné.
     assert DEFAULT_TOKEN_BUDGET >= 2 * 57_000
+
+
+# --- COUT-02 : réponses bornées ------------------------------------------------
+
+from agents.client import MAX_OUTPUT_TOKENS  # noqa: E402
+
+
+def _ok_body(content='{"message": null, "action": null}', finish_reason="stop", usage=None):
+    return {"choices": [{"message": {"content": content}, "finish_reason": finish_reason}],
+            "usage": usage or {"total_tokens": 10}}
+
+
+@pytest.mark.parametrize("model, effort", [
+    ("openai/gpt-oss-120b", "low"),
+    ("openai/gpt-oss-20b", "low"),
+    ("qwen/qwen3.8-27b", "none"),
+    ("qwen/qwen3-32b", "none"),
+])
+def test_groq_requests_cap_output_and_minimise_reasoning(model, effort):
+    session = FakeSession([FakeResponse(200, _ok_body())])
+    GroqClient(models=[model], api_key="k", session=session).complete("s", "u")
+    payload = session.requests[0]["json"]
+    assert payload["max_completion_tokens"] == MAX_OUTPUT_TOKENS
+    assert "max_tokens" not in payload  # déprécié chez Groq
+    assert payload["reasoning_effort"] == effort
+
+
+def test_groq_does_not_send_reasoning_effort_to_models_that_do_not_reason():
+    session = FakeSession([FakeResponse(200, _ok_body())])
+    GroqClient(models=["llama-3.3-70b-versatile"], api_key="k", session=session).complete("s", "u")
+    payload = session.requests[0]["json"]
+    assert payload["max_completion_tokens"] == MAX_OUTPUT_TOKENS
+    assert "reasoning_effort" not in payload
+
+
+def test_openrouter_requests_cap_output_and_disable_reasoning():
+    session = FakeSession([FakeResponse(200, _ok_body())])
+    OpenRouterClient(models=["google/gemma-4-31b-it:free"], api_key="k", session=session).complete("s", "u")
+    payload = session.requests[0]["json"]
+    assert payload["max_tokens"] == MAX_OUTPUT_TOKENS
+    assert payload["reasoning"] == {"effort": "none"}
+    assert payload["provider"] == {"data_collection": "deny"}  # préférence RGPD conservée
+
+
+def test_cut_off_answer_is_counted_but_the_next_model_answers():
+    seen_usage = []
+    session = FakeSession([
+        FakeResponse(200, _ok_body(content='{"message": "Je pense que', finish_reason="length",
+                                   usage={"total_tokens": 400})),
+        FakeResponse(200, _ok_body(content='{"message": "ok", "action": null}')),
+    ])
+    client = GroqClient(models=["openai/gpt-oss-20b", "qwen/qwen3.8-27b"], api_key="k",
+                        session=session, on_usage=seen_usage.append)
+    assert client.complete("s", "u") == '{"message": "ok", "action": null}'
+    assert [u["total_tokens"] for u in seen_usage] == [400, 10]  # les jetons perdus sont comptés
+
+
+def test_cut_off_answer_on_every_model_is_a_failure():
+    session = FakeSession([FakeResponse(200, _ok_body(content='{"mess', finish_reason="length"))])
+    with pytest.raises(GroqError):
+        GroqClient(models=["openai/gpt-oss-20b"], api_key="k", session=session).complete("s", "u")
+
+
+def test_cut_off_answer_is_shown_in_the_token_badge_and_logged(caplog):
+    calls = []
+    session = FakeSession([
+        FakeResponse(200, _ok_body(content='{"message": "Je', finish_reason="length",
+                                   usage={"completion_tokens": 400, "total_tokens": 1800})),
+        FakeResponse(200, _ok_body()),
+    ])
+    client = GroqClient(models=["openai/gpt-oss-20b", "qwen/qwen3.8-27b"], api_key="k", session=session,
+                        on_call=lambda model, usage: calls.append((model, usage["total_tokens"])))
+    with caplog.at_level("WARNING", logger="agents.client"):
+        client.complete("s", "u")
+    assert calls == [("openai/gpt-oss-20b", 1800), ("qwen/qwen3.8-27b", 10)]
+    assert len(caplog.records) == 1
+    assert "openai/gpt-oss-20b" in caplog.text and "400" in caplog.text

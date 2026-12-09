@@ -215,7 +215,7 @@ class GameSession:
         )
 
     def _record_ai_call(self, gen, model: str, usage: dict | None) -> None:
-        """Cumule le modèle et les jetons d'un appel LLM réussi, puis pousse l'état aux clients."""
+        """Cumule le modèle et les jetons d'un appel LLM facturé, puis pousse l'état aux clients."""
         usage = usage if isinstance(usage, dict) else {}
 
         def count(key: str) -> int:

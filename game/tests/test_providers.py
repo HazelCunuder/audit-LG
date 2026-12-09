@@ -55,6 +55,13 @@ class BuildResponseTests(SimpleTestCase):
         self.assertLessEqual(len(resp["message"]), 500)
         self.assertIsNone(resp["action"])
 
+    def test_human_message_is_cut_like_an_ai_message(self):
+        # COUT-02 : même règle pour tous les joueurs, coupe à la dernière phrase complète.
+        pending = {"kind": "debate", "allow_message": True, "targets": []}
+        resp, _ = build_response(pending, {"message": "Benji ment depuis le début. " * 30})
+        self.assertLessEqual(len(resp["message"]), 500)
+        self.assertTrue(resp["message"].endswith("depuis le début."))
+
     def test_debate_empty_message_is_a_pass(self):
         pending = {"kind": "debate", "allow_message": True, "targets": []}
         resp, _ = build_response(pending, {"message": "   "})

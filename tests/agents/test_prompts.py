@@ -120,3 +120,9 @@ def test_general_rules_forbid_speaking_for_another_player():
     prompt = assemble_system_prompt("Ines", Role.VILLAGEOIS, "stratege")
     assert "Parle uniquement en ton nom" in prompt
     assert "n'écris jamais de réplique à la place d'un autre joueur" in prompt
+
+
+def test_general_prompt_states_the_message_length_limit():
+    # COUT-02 : la consigne évite que la troncature à 500 caractères coupe une phrase.
+    from agents.prompts import PROMPT_GENERAL_TEMPLATE
+    assert "500 caractères au plus" in PROMPT_GENERAL_TEMPLATE

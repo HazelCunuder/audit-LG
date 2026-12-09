@@ -110,6 +110,10 @@ def build_response(pending: dict, payload: dict) -> tuple[dict | None, str | Non
     kind = pending["kind"]
     message = _clean_message(payload) if pending.get("allow_message") else None
     target = payload.get("target")
+    if target is not None and not isinstance(target, str):
+        # SEC-08 : une cible qui n'est pas une chaîne (liste, objet...) est refusée
+        # proprement au lieu de faire planter la comparaison avec la liste des cibles.
+        return None, "Choisis une cible dans la liste."
     allowed = {t["id"] for t in pending.get("targets", [])}
 
     if kind == "debate":

@@ -331,3 +331,18 @@ class HumanInactivityTests(SimpleTestCase):
         for i in range(5):
             human.ask(("k", i), dict(VOTE))
         self.assertEqual(human.consecutive_timeouts, 5)  # compté, mais aucun abandon demandé
+
+
+class MalformedAnswerTests(SimpleTestCase):
+    """SEC-08 : une saisie mal formée renvoie une erreur, jamais une exception."""
+
+    def test_non_string_targets_are_refused(self):
+        for target in (["ia_1"], {"id": "ia_1"}, 1, 1.5, True):
+            response, error = build_response(dict(VOTE), {"target": target})
+            self.assertIsNone(response, target)
+            self.assertEqual(error, "Choisis une cible dans la liste.")
+
+    def test_valid_target_still_accepted(self):
+        response, error = build_response(dict(VOTE), {"target": "ia_1"})
+        self.assertIsNone(error)
+        self.assertEqual(response["action"], {"type": "day_vote", "target": "ia_1"})

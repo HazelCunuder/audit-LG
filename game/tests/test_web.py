@@ -1,4 +1,5 @@
 import asyncio
+import json
 import time
 
 from channels.testing import WebsocketCommunicator
@@ -109,6 +110,83 @@ class ViewTests(SimpleTestCase):
         self.assertContains(owner.get("/"), "Reprendre ma partie")
         owner.post("/abandonner/")
         self.assertNotContains(owner.get("/"), "Reprendre ma partie")
+
+
+@override_settings(**FAST)
+class MalformedFrameTests(SimpleTestCase):
+    """SEC-08 : une trame mal formée renvoie une erreur et la connexion reste utilisable."""
+
+    def setUp(self):
+        session.abandon()
+        session.reset()
+
+    def tearDown(self):
+        session.abandon()
+
+    async def _connected_owner(self):
+        from asgiref.sync import sync_to_async
+
+        client = Client()
+        await sync_to_async(client.post)("/nouvelle-partie/", WOLF_ALICE)
+        cookie = client.cookies["sessionid"].value
+        headers = [(b"origin", b"http://testserver"), (b"cookie", f"sessionid={cookie}".encode())]
+        comm = WebsocketCommunicator(application, "/ws/game/", headers=headers)
+        connected, _ = await comm.connect()
+        self.assertTrue(connected)
+        await comm.receive_json_from()
+        return comm
+
+    async def _next_error(self, comm):
+        while True:
+            msg = await comm.receive_json_from(timeout=5)
+            if msg["type"] == "error":
+                return msg
+
+    async def _wait_pending(self):
+        deadline = time.monotonic() + 5
+        while session.human.pending is None and time.monotonic() < deadline:
+            await asyncio.sleep(0.02)
+        return session.human.pending
+
+    async def test_malformed_frames_get_an_error_without_crashing(self):
+        comm = await self._connected_owner()
+        frames = [
+            {"text_data": "[1, 2, 3]"},
+            {"text_data": "42"},
+            {"text_data": "null"},
+            {"text_data": "pas du json"},
+            {"text_data": "{"},
+            {"bytes_data": b"\x00\x01"},
+            {"text_data": json.dumps({"type": "answer", "request_id": ["x"]})},
+            {"text_data": json.dumps({"type": "answer", "message": "x" * 10_000})},
+        ]
+        for frame in frames:
+            await comm.send_to(**frame)
+            self.assertEqual((await self._next_error(comm))["message"], "Message invalide.", frame)
+
+        # La connexion est toujours ouverte et le joueur peut encore jouer normalement.
+        pending = await self._wait_pending()
+        await comm.send_json_to({"type": "answer", "request_id": pending["id"], "target": ["ia_1"]})
+        self.assertEqual((await self._next_error(comm))["message"], "Choisis une cible dans la liste.")
+        await comm.send_json_to({"type": "answer", "request_id": pending["id"], "message": "valide",
+                                 "target": pending["targets"][0]["id"]})
+        deadline = time.monotonic() + 5
+        while not [e for e in session.engine.state.wolf_room_log if e["text"] == "valide"]:
+            self.assertLess(time.monotonic(), deadline, "la réponse valide n'a pas été jouée")
+            await asyncio.sleep(0.02)
+        await comm.disconnect()
+
+    async def test_legitimate_long_message_is_not_refused(self):
+        # Un message de 500 caractères (le maximum) entièrement en emojis reste sous la limite.
+        comm = await self._connected_owner()
+        pending = await self._wait_pending()
+        await comm.send_json_to({"type": "answer", "request_id": pending["id"], "message": "🐺" * 500,
+                                 "target": pending["targets"][0]["id"]})
+        deadline = time.monotonic() + 5
+        while not [e for e in session.engine.state.wolf_room_log if e["author"] == "human"]:
+            self.assertLess(time.monotonic(), deadline, "le message légitime a été refusé")
+            await asyncio.sleep(0.02)
+        await comm.disconnect()
 
 
 @override_settings(**FAST, MAX_GAMES_PER_IP_PER_HOUR=3)

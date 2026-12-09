@@ -1,4 +1,5 @@
 import asyncio
+import json
 import time
 
 from channels.generic.websocket import AsyncJsonWebsocketConsumer
@@ -6,6 +7,10 @@ from channels.generic.websocket import AsyncJsonWebsocketConsumer
 from game.session import session
 
 FORBIDDEN = 4403
+# Taille maximale d'une trame reçue (SEC-08). Une réponse légitime fait quelques
+# centaines d'octets (message de 500 caractères au plus, même entièrement échappé).
+MAX_FRAME_BYTES = 8 * 1024
+INVALID_FRAME = "Message invalide."
 
 
 class GameConsumer(AsyncJsonWebsocketConsumer):
@@ -58,12 +63,41 @@ class GameConsumer(AsyncJsonWebsocketConsumer):
     async def game_closed(self, event):
         await self.close(code=FORBIDDEN)
 
+    async def receive(self, text_data=None, bytes_data=None, **kwargs):
+        """Décode la trame reçue sans jamais faire planter la connexion (SEC-08) :
+        trame binaire, trop grosse ou JSON invalide -> erreur renvoyée au client."""
+        if not self._allowed():
+            await self.close(code=FORBIDDEN)
+            return
+        if text_data is None or len(text_data.encode("utf-8", "surrogatepass")) > MAX_FRAME_BYTES:
+            await self._invalid()
+            return
+        try:
+            content = json.loads(text_data)
+        except ValueError:
+            await self._invalid()
+            return
+        await self.receive_json(content, **kwargs)
+
     async def receive_json(self, content, **kwargs):
         if not self._allowed():
             await self.close(code=FORBIDDEN)
             return
-        if content.get("type") != "answer" or session.human is None:
+        if not isinstance(content, dict):
+            await self._invalid()
             return
-        error = session.human.submit(content.get("request_id", ""), content)
+        if content.get("type") != "answer":
+            return
+        request_id = content.get("request_id", "")
+        if not isinstance(request_id, str):
+            await self._invalid()
+            return
+        human = session.human  # lu une seule fois : une purge peut l'effacer
+        if human is None:
+            return
+        error = human.submit(request_id, content)
         if error:
             await self.send_json({"type": "error", "message": error})
+
+    async def _invalid(self) -> None:
+        await self.send_json({"type": "error", "message": INVALID_FRAME})

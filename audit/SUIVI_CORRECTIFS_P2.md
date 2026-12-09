@@ -21,6 +21,36 @@ Ce document complète [`RAPPORT_AUDIT.md`](RAPPORT_AUDIT.md) et [`REPARTITION_TA
 
 Les commits sont listés du plus récent au plus ancien. Chaque entrée reprend le message de commit, puis le détail.
 
+### `fix(QUAL-14): remove unused cost report and document why messages stays`
+
+**Problème.** L'audit relevait deux codes inutilisés : `RoundCostTracker.report()`, appelé seulement par ses tests, et `django.contrib.messages`, configuré mais jamais utilisé par le jeu.
+
+**Vérification avant de supprimer.**
+- `report()` : aucun appel hors de ses tests (recherche dans tout le dépôt, et dans la branche `dev` des autres blocs). Il ne sert pas non plus à l'export de QUAL-09 : il dépend d'une instance de suivi vivante, créée au lancement d'une partie, et ne peut pas exporter les parties passées depuis une commande. Un export lira directement les tables `Game` et `RoundCost`, ou passera par `manage.py dumpdata monitoring`.
+- `django.contrib.messages` : **le constat de l'audit est faux sur ce point.** L'admin Django, qui sert à consulter les coûts, l'exige. Simulé avec des réglages sans `messages`, `manage.py check` échoue sur 3 erreurs (`admin.E404`, `admin.E406`, `admin.E409`), et le build Render échouerait aussi.
+- Recherche plus large de code mort (`vulture` sur `agents`, `engine`, `game`, `monitoring` et `config`, et `ruff` pour les imports et variables inutilisés) : en dehors de `report()`, seulement des points d'entrée appelés par Django (contrôles système, méthodes de l'admin, consumer WebSocket, commande `ensure_admin`).
+
+**Changements.**
+
+| Zone | Fichiers | Changement |
+|---|---|---|
+| Code mort | `monitoring/cost.py` | `report()` et la constante `TOKEN_FIELDS`, qui ne servait qu'à elle, sont supprimées. Le docstring indique où consulter les chiffres : admin, ou tables `Game` et `RoundCost`. |
+| Tests | `monitoring/tests/test_cost.py` | Les deux tests qui passaient par `report()` lisent maintenant la base. Ils vérifient la même chose, le cumul par manche, directement là où il est stocké. |
+| Messages | `config/settings.py` | `django.contrib.messages` est conservé. Un commentaire explique qu'il est requis par l'admin, pour qu'il ne soit pas retiré à la prochaine relecture. |
+
+**Tests.**
+- 392 tests `pytest` et 114 tests Django, tous verts.
+- `manage.py check` sans problème.
+- Pas de test dédié au maintien de `messages` : `manage.py test` lance les contrôles système avant les tests. Vérifié : sans `messages`, il s'arrête sur `admin.E404`, `E406` et `E409` avant d'exécuter le moindre test.
+
+**Alternative écartée.** Utiliser réellement `messages` pour les erreurs de la page d'accueil, au lieu des paramètres `?erreur=`. Ce serait une refonte de la vue de création de partie et de son gabarit (zone de SEC-04, bloc P4), sans gain fonctionnel : les codes `?erreur=` sont traduits en textes fixes, rien de ce que contient l'URL n'est affiché tel quel.
+
+**À signaler au bloc P4.** L'audit proposait de réutiliser `report()` pour l'export de QUAL-09. Cet export devra lire les tables `Game` et `RoundCost`.
+
+**Limites connues.** Le rapport d'audit (`RAPPORT_AUDIT.md`, QUAL-14) n'est pas modifié : il reste le livrable du jour 1. La correction du constat est consignée ici.
+
+---
+
 ### `fix(COUT-05): never call an AI provider without an API key`
 
 **Problème.** `build_ai_provider` construisait toujours le client OpenRouter. Sans `OPENROUTER_API_KEY`, cas courant en local où seule la clé Groq est renseignée, chaque tour où Groq échouait envoyait une requête par modèle OpenRouter avec l'en-tête `Bearer None`. Ces requêtes étaient forcément refusées, et elles coûtaient du temps sur l'échéance du tour. Sans aucune clé, rien ne prévenait avant la partie.

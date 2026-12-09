@@ -33,13 +33,14 @@ class RoundCostTrackerTests(TestCase):
         tracker.record({"prompt_tokens": 10, "completion_tokens": 1, "total_tokens": 11})
         tracker.record(None)  # pas d'usage renvoyé : ignoré
 
-        report = tracker.report()
-        self.assertEqual(report["rounds"], [
+        rounds = list(
+            RoundCost.objects.filter(game__game_id="g1").order_by("round")
+            .values("round", "calls", "prompt_tokens", "completion_tokens", "total_tokens")
+        )
+        self.assertEqual(rounds, [
             {"round": 1, "calls": 2, "prompt_tokens": 150, "completion_tokens": 25, "total_tokens": 175},
             {"round": 2, "calls": 1, "prompt_tokens": 10, "completion_tokens": 1, "total_tokens": 11},
         ])
-        self.assertEqual(report["total"],
-                         {"calls": 3, "prompt_tokens": 160, "completion_tokens": 26, "total_tokens": 186})
         self.assertEqual(Game.objects.get().game_id, "g1")
 
     def test_no_game_row_without_any_usage(self):
@@ -59,4 +60,4 @@ class RoundCostTrackerTests(TestCase):
         client = OpenRouterClient(models=["m"], api_key="k", session=session, on_usage=tracker.record)
 
         self.assertEqual(client.complete("s", "u"), "ok")
-        self.assertEqual(tracker.report()["total"]["total_tokens"], 10)
+        self.assertEqual(RoundCost.objects.get(game__game_id="g2").total_tokens, 10)

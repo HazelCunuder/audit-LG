@@ -31,6 +31,8 @@ INSTALLED_APPS = [
     "django.contrib.admin",
     "django.contrib.auth",
     "django.contrib.contenttypes",
+    # Requis par l'admin (contrôles admin.E404, E406, E409), même si le jeu
+    # n'affiche aucun message flash : ne pas le retirer (QUAL-14).
     "django.contrib.messages",
     "django.contrib.staticfiles",
     "channels",

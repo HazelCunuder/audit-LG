@@ -82,3 +82,17 @@ class AdminLoginLockoutTests(TestCase):
             self.client.post("/admin/login/", {"username": "boss", "password": f"essai{i}"})
         self.client.post("/admin/login/", {"username": "boss", "password": "Lune-rousse-1789!"})
         self.assertEqual(self.client.get("/admin/").status_code, 200)
+
+    def test_no_ip_address_is_written_to_the_database(self):
+        # RGPD-01 : la page de confidentialité annonce que l'adresse IP n'est jamais
+        # écrite sur disque ; axes l'enregistrait pour chaque tentative de connexion.
+        from axes.models import AccessAttempt, AccessLog
+
+        get_user_model().objects.create_superuser("boss", "", "Lune-rousse-1789!")
+        self.client.post("/admin/login/", {"username": "boss", "password": "essai"},
+                         REMOTE_ADDR="203.0.113.7")
+        self.client.post("/admin/login/", {"username": "boss", "password": "Lune-rousse-1789!"},
+                         REMOTE_ADDR="203.0.113.7")
+        self.assertFalse(AccessAttempt.objects.exclude(ip_address=None).exists())
+        self.assertFalse(AccessLog.objects.exists())
+        self.assertNotIn("203.0.113.7", repr(list(AccessAttempt.objects.values())))

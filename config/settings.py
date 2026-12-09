@@ -86,6 +86,11 @@ AXES_FAILURE_LIMIT = 5
 AXES_COOLOFF_TIME = 1  # heures
 AXES_LOCKOUT_PARAMETERS = ["username"]
 AXES_RESET_ON_SUCCESS = True
+# Le blocage n'utilise pas l'adresse IP : axes ne l'enregistre donc pas en base, et
+# ne journalise pas les connexions réussies. La page de confidentialité (RGPD-01)
+# annonce que l'adresse IP n'est jamais écrite sur disque.
+AXES_CLIENT_IP_CALLABLE = lambda request: None  # noqa: E731
+AXES_DISABLE_ACCESS_LOG = True
 # axes.W006 conseille d'ajouter l'adresse IP : écarté volontairement (voir ci-dessus).
 SILENCED_SYSTEM_CHECKS = ["axes.W006"]
 

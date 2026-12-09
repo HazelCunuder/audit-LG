@@ -119,3 +119,26 @@ def test_witch_poisoning_a_wolf_does_not_double_count_if_already_the_wolf_target
     state = make_state_with_witch("ia_1", others=["ia_2"])
     dead = apply_night_deaths(state, wolf_target="ia_2", healed=False, poisoned_id="ia_2")
     assert dead == ["ia_2"]
+
+
+# --- FON-08 : la sorcière se souvient de ses potions ---------------------------
+
+def test_witch_finds_her_own_night_actions_in_her_context_only():
+    from engine.context import build_context
+
+    state = make_state_with_witch("ia_1", others=["ia_2", "ia_3"])
+    resolve_witch_phase(state, ScriptedProvider({"ia_1": [heal("ia_2"), poison("ia_3")]}), wolf_target="ia_2")
+    expected = [
+        {"cycle": 2, "type": "witch_heal", "target": "ia_2"},
+        {"cycle": 2, "type": "witch_poison", "target": "ia_3"},
+    ]
+    assert build_context(state, state.get("ia_1"), [])["my_night_actions"] == expected
+    assert build_context(state, state.get("ia_2"), [])["my_night_actions"] == []
+
+
+def test_declined_or_invalid_potions_leave_no_trace():
+    from engine.context import build_context
+
+    state = make_state_with_witch("ia_1", others=["ia_2"])
+    resolve_witch_phase(state, ScriptedProvider({"ia_1": [heal("ia_1"), decline()]}), wolf_target="ia_1")
+    assert build_context(state, state.get("ia_1"), [])["my_night_actions"] == []

@@ -196,6 +196,7 @@ def resolve_witch_phase(
         if _ask_witch(state, provider, witch, wolf_target, ActionType.WITCH_HEAL) is not None:
             witch.witch_heal_used = True
             healed = True
+            state.record_night_action(witch.id, ActionType.WITCH_HEAL.value, wolf_target)
 
     poisoned_id: str | None = None
     # La première nuit, une sorcière IA n'a aucun suspect : son poison serait
@@ -206,6 +207,7 @@ def resolve_witch_phase(
         poisoned_id = _ask_witch(state, provider, witch, wolf_target, ActionType.WITCH_POISON)
         if poisoned_id is not None:
             witch.witch_poison_used = True
+            state.record_night_action(witch.id, ActionType.WITCH_POISON.value, poisoned_id)
 
     return (healed, poisoned_id)
 

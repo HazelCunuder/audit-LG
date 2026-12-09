@@ -117,6 +117,23 @@ class AIActionProvider:
         listed = ", ".join(f"{d['pseudo']} ({labels.get(d['role'], d['role'])})" for d in dead)
         return [f"Joueurs morts (rôle révélé) : {listed}."]
 
+    def _night_action_lines(self, context: dict) -> list[str]:
+        """Ses propres actions de nuit secrètes, que personne d'autre ne connaît."""
+        actions = context.get("my_night_actions") or []
+        if not actions:
+            return []
+        lookup = {p["id"]: p["pseudo"] for p in (context.get("dead_players") or [])}
+        lookup.update({p["id"]: p["pseudo"] for p in (context.get("alive_players") or [])})
+        labels = {
+            "witch_heal": "tu as sauvé {} avec ta potion de soin",
+            "witch_poison": "tu as empoisonné {}",
+        }
+        done = "; ".join(
+            f"nuit {a['cycle']} : " + labels.get(a["type"], a["type"] + " sur {}").format(self._pseudo(a["target"], lookup))
+            for a in actions
+        )
+        return [f"Tes actions secrètes des nuits passées (toi seul les connais) : {done}."]
+
     def _wolf_target_lines(self, context: dict, pseudo_lookup: dict[str, str]) -> list[str]:
         """Réservé à la sorcière : qui les loups ont désigné cette nuit."""
         target = context.get("wolf_target_tonight")
@@ -231,6 +248,7 @@ class AIActionProvider:
         lines += self._room_lines(context, pseudo_lookup, player_id)
         lines.append(f"Joueurs vivants : {self._format_roster(alive_players)}.")
         lines += self._dead_lines(context)
+        lines += self._night_action_lines(context)
         lines += self._wolf_target_lines(context, pseudo_lookup)
         lines.append(self._scene_line(context, pseudo_lookup))
         lines.append(self._instructions_line(context, alive_players))

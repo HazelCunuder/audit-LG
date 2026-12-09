@@ -271,3 +271,28 @@ def test_get_action_hides_hateful_ai_messages_but_keeps_the_action():
     result = provider.get_action("ia_1", _day_context("villageois", phase="jour_vote"))
     assert result["message"] is None
     assert result["action"] == {"type": "day_vote", "target": "ia_2"}
+
+
+def test_witch_prompt_reminds_her_own_potions_with_pseudos():
+    """FON-08 : « tu as sauvé Ethan », même si la cible est morte depuis."""
+    client = FakeClient(['{"message": null, "action": null}'])
+    provider = AIActionProvider(client, {"ia_2": "Fatima"}, {"ia_2": Role.SORCIERE}, {"ia_2": "stratege"})
+    context = {
+        **_day_context("sorciere"),
+        "dead_players": [{"id": "ia_3", "pseudo": "Ethan", "role": "loup"}],
+        "my_night_actions": [
+            {"cycle": 1, "type": "witch_heal", "target": "ia_1"},
+            {"cycle": 2, "type": "witch_poison", "target": "ia_3"},
+        ],
+    }
+    provider.get_action("ia_2", context)
+    content = client.calls[0]["user_content"]
+    assert "nuit 1 : tu as sauvé Fatima avec ta potion de soin" in content
+    assert "nuit 2 : tu as empoisonné Ethan" in content
+
+
+def test_no_night_action_line_without_actions():
+    client = FakeClient(['{"message": null, "action": null}'])
+    provider = AIActionProvider(client, {"ia_1": "Fatima"}, {"ia_1": Role.VILLAGEOIS}, {"ia_1": "stratege"})
+    provider.get_action("ia_1", _day_context("villageois"))
+    assert "actions secrètes" not in client.calls[0]["user_content"]

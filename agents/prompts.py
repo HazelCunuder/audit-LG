@@ -26,10 +26,8 @@ de l'assemblage.
 """
 
 from engine.models import Role
-
-# Prénoms féminins parmi les joueurs IA (engine/roster.PRENOMS) : sans genre
-# précisé, les modèles accordaient au hasard (« je suis sûr » pour Ines).
-FEMININE_NAMES = {"Ines", "Sarah"}
+# Prénoms féminins parmi les joueurs IA, définis avec les prénoms (QUAL-15).
+from engine.roster import FEMININE_NAMES
 
 
 PROMPT_GENERAL_TEMPLATE = """Tu es {nom}, un agent IA qui joue au Loup-Garou avec un joueur humain et d'autres agents IA. Selon les rôles, l'humain peut être ton allié ou ton adversaire : seul ton camp compte.

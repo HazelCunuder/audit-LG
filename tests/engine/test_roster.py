@@ -84,3 +84,14 @@ def test_new_game_with_a_chosen_role_keeps_the_overall_role_counts():
 def test_new_game_without_a_chosen_role_is_still_random():
     roles = {roster.new_game("Umberto", rng=random.Random(s)).players["human"].role for s in range(30)}
     assert roles == {Role.LOUP, Role.SORCIERE, Role.VILLAGEOIS}
+
+
+def test_every_ai_name_has_a_grammatical_gender():
+    """QUAL-15 : prénoms et genre ont une seule source ; un prénom sans genre
+    recevrait sinon l'accord masculin par défaut sans qu'aucun test n'échoue."""
+    from agents import prompts
+
+    assert set(roster.GENRES) == set(roster.PRENOMS)
+    assert set(roster.GENRES.values()) <= {"f", "m"}
+    assert prompts.FEMININE_NAMES is roster.FEMININE_NAMES
+    assert roster.FEMININE_NAMES == {"Ines", "Sarah"}

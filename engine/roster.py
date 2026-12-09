@@ -4,7 +4,12 @@ import random
 
 from engine.models import GameState, Phase, Player, Role
 
-PRENOMS = ["Ines", "Amaury", "Sarah", "Baptiste", "Benji"]
+# Source unique des personnages IA : prénom et genre grammatical (« f » ou
+# « m »). Sans genre précisé, les modèles accordaient au hasard (« je suis
+# sûr » pour Ines) ; un prénom ajouté ici sans genre fait échouer les tests.
+GENRES = {"Ines": "f", "Amaury": "m", "Sarah": "f", "Baptiste": "m", "Benji": "m"}
+PRENOMS = list(GENRES)
+FEMININE_NAMES = frozenset(name for name, genre in GENRES.items() if genre == "f")
 PERSONNALITES = ["mauvais_joueur", "stratege", "impatient", "paranoiaque", "manipulateur"]
 ROLE_COUNTS = {Role.LOUP: 2, Role.SORCIERE: 1, Role.VILLAGEOIS: 3}
 

@@ -175,6 +175,15 @@ class PrivacyPageTests(SimpleTestCase):
         self.assertNotIn("quitter la page", body)
         self.assertNotIn("4 novembre 2026", body)
 
+    def test_privacy_page_names_recipients_and_transfer_safeguard(self):
+        """RGPD-03 (art. 13.1.f) : destinataires, pays et mécanisme de transfert."""
+        resp = Client().get("/confidentialite/")
+        for text in ("Groq, Inc.", "OpenRouter, Inc.", "États-Unis", "clauses contractuelles types", "2021/914"):
+            self.assertContains(resp, text)
+
+    def test_home_tells_where_messages_are_sent_before_starting(self):
+        self.assertContains(Client().get("/"), "IA situés aux États-Unis (Groq, OpenRouter)")
+
 
 LEGAL = dict(
     PRIVACY_CONTACT_EMAIL="contact@example.org",

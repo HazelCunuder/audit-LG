@@ -31,7 +31,7 @@ services:
       - key: OPENROUTER_API_KEY
         sync: false   # à renseigner dans le dashboard Render
       - key: OPENROUTER_MODELS
-        value: google/gemma-4-31b-it:free,google/gemma-4-26b-a4b-it:free,openrouter/free
+        value: google/gemma-4-31b-it:free,google/gemma-4-26b-a4b-it:free
       - key: GROQ_API_KEY
         sync: false   # à renseigner dans le dashboard Render ; fournisseur principal
       # Mentions légales et contact RGPD : obligatoires, le build échoue sans eux

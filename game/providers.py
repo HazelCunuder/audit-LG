@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+import logging
 import random
 import threading
 import time
@@ -16,15 +17,24 @@ import uuid
 from agents.moderation import is_blocked
 from engine.models import Phase
 
+logger = logging.getLogger(__name__)
+
 MAX_MESSAGE_LEN = 500
+# En dessous, un tour de parole ne laisserait pas le temps d'écrire (FON-04).
+MIN_HUMAN_TURN_S = 1.0
 BLOCKED_MESSAGE_ERROR = "Ce message ne respecte pas les règles d'usage du jeu : reformule-le sans propos haineux."
 NIGHT_PHASES = {Phase.NUIT_LOUPS.value, Phase.NUIT_SORCIERE.value}
 
 
 class HumanProvider:
-    def __init__(self, timeout_s: float, on_change=None):
+    def __init__(self, timeout_s: float, on_change=None, max_consecutive_timeouts: int = 0, on_inactive=None):
         self.timeout_s = timeout_s
         self._on_change = on_change or (lambda: None)
+        # SEC-02 : après N délais dépassés d'affilée (0 = jamais), le joueur est
+        # considéré comme parti et on_inactive est appelé (abandon de la partie).
+        self.max_consecutive_timeouts = max_consecutive_timeouts
+        self._on_inactive = on_inactive or (lambda: None)
+        self.consecutive_timeouts = 0
         self._cond = threading.Condition()
         self._pending: dict | None = None
         self._response: dict | None = None
@@ -33,30 +43,43 @@ class HumanProvider:
         self._cancelled = False
 
     # --- côté moteur (thread de jeu) -------------------------------------
-    def ask(self, key: tuple, pending: dict) -> dict | None:
-        """Publie une demande et attend la réponse. None si délai dépassé."""
+    def ask(self, key: tuple, pending: dict, timeout_s: float | None = None) -> dict | None:
+        """Publie une demande et attend la réponse. None si délai dépassé.
+
+        `timeout_s` peut raccourcir le délai normal (fin du débat, FON-04). Un tour
+        raccourci qui expire ne compte pas comme inactivité du joueur (SEC-02)."""
+        timeout = self.timeout_s if timeout_s is None else max(0.0, min(timeout_s, self.timeout_s))
+        shortened = timeout < self.timeout_s
         with self._cond:
             if self._cancelled or key in self._expired:
                 return None
             pending = {
                 **pending,
                 "id": uuid.uuid4().hex,
-                "deadline": time.time() + self.timeout_s,
+                "deadline": time.time() + timeout,
             }
             self._pending = pending
             self._response, self._answered = None, False
         self._on_change()
 
         with self._cond:
-            self._cond.wait_for(lambda: self._answered or self._cancelled, timeout=self.timeout_s)
+            self._cond.wait_for(lambda: self._answered or self._cancelled, timeout=timeout)
             answered = self._answered
             response = self._response if answered else None
-            if not answered and not self._cancelled:
+            inactive = False
+            if answered:
+                self.consecutive_timeouts = 0
+            elif not self._cancelled:
                 # Une fois le délai dépassé, on ne rattend pas pour la même clé
                 # (évite 2 x 75 s lors de la relance du vote, qui réutilise la clé).
                 self._expired.add(key)
+                if not shortened:
+                    self.consecutive_timeouts += 1
+                    inactive = 0 < self.max_consecutive_timeouts <= self.consecutive_timeouts
             self._pending = None
         self._on_change()
+        if inactive:
+            self._on_inactive()  # hors du verrou : l'abandon appelle cancel()
         return response
 
     def cancel(self) -> None:
@@ -103,6 +126,10 @@ def build_response(pending: dict, payload: dict) -> tuple[dict | None, str | Non
         # Refusé avant d'atteindre le salon et les fournisseurs d'IA (SEC-07).
         return None, BLOCKED_MESSAGE_ERROR
     target = payload.get("target")
+    if target is not None and not isinstance(target, str):
+        # SEC-08 : une cible qui n'est pas une chaîne (liste, objet...) est refusée
+        # proprement au lieu de faire planter la comparaison avec la liste des cibles.
+        return None, "Choisis une cible dans la liste."
     allowed = {t["id"] for t in pending.get("targets", [])}
 
     if kind == "debate":
@@ -173,18 +200,25 @@ class FakeAIProvider:
 class RouterProvider:
     """Aiguille les appels du moteur : joueur humain -> HumanProvider, sinon IA."""
 
-    def __init__(self, engine, ai_provider, human: HumanProvider, stop: threading.Event, on_thinking=None):
+    def __init__(self, engine, ai_provider, human: HumanProvider, stop: threading.Event, on_thinking=None,
+                 debate_time_left=None, on_turn=None):
         self.engine = engine
         self.ai = ai_provider
         self.human = human
         self.stop = stop
         self.on_thinking = on_thinking or (lambda name: None)
+        # Secondes restantes du débat en cours (None si inconnu) : borne le tour humain (FON-04).
+        self.debate_time_left = debate_time_left or (lambda: None)
+        # Appelé au début de chaque tour : le moteur vient d'appliquer le tour précédent
+        # (message, changement de phase), l'état est à diffuser (QUAL-18).
+        self.on_turn = on_turn or (lambda: None)
         self._turn = 0
 
     def get_action(self, player_id: str, context: dict) -> dict | None:
         # Partie abandonnée : on répond None tout de suite, le moteur applique ses replis.
         if self.stop.is_set():
             return None
+        self.on_turn()
         state = self.engine.state
         player = state.get(player_id)
         if not player.is_human:
@@ -209,6 +243,13 @@ class RouterProvider:
             # du vote (même clé) est sautée, pour ne pas attendre deux fois de suite.
             self._turn += 1
             key += (self._turn,)
+        if context["phase"] == Phase.JOUR_DEBAT.value:
+            # FON-04 : un tour humain ne prolonge pas le débat au-delà de sa durée annoncée.
+            time_left = self.debate_time_left()
+            if time_left is not None:
+                if time_left < MIN_HUMAN_TURN_S:
+                    return None  # trop tard pour un tour utile : le joueur passe
+                return self.human.ask(key, pending, timeout_s=time_left)
         return self.human.ask(key, pending)
 
 
@@ -285,9 +326,16 @@ class MonitoredClient:
 
         try:
             text = self._client.complete(system_prompt, user_content)
-        except LLMProviderError:
+        except LLMProviderError as exc:
+            was_down = self._health.down
             self._health.consecutive_failures += 1
+            if self._health.down and not was_down:
+                # QUAL-01 : alerte côté serveur (type d'erreur seulement, jamais le prompt).
+                logger.error("IA injoignable : %d échecs consécutifs de tous les fournisseurs (%s)",
+                             self._health.consecutive_failures, type(exc).__name__)
             raise
+        if self._health.down:
+            logger.warning("IA de nouveau joignable")
         self._health.consecutive_failures = 0
         return text
 

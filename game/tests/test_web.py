@@ -176,6 +176,22 @@ class MalformedFrameTests(SimpleTestCase):
             await asyncio.sleep(0.02)
         await comm.disconnect()
 
+    async def test_frame_whose_type_is_not_answer_is_ignored(self):
+        """Seules les trames {"type": "answer"} sont des actions : une autre trame, même avec
+        un request_id et une cible valides, ne doit jamais jouer à la place du joueur."""
+        comm = await self._connected_owner()
+        pending = await self._wait_pending()
+        for frame_type in ("ping", "chat", None):
+            frame = {"request_id": pending["id"], "message": "pas une réponse",
+                     "target": pending["targets"][0]["id"]}
+            if frame_type is not None:
+                frame["type"] = frame_type
+            await comm.send_json_to(frame)
+        await asyncio.sleep(0.3)
+        self.assertEqual(session.human.pending["id"], pending["id"])  # la demande attend toujours
+        self.assertFalse([e for e in session.engine.state.wolf_room_log if e["author"] == "human"])
+        await comm.disconnect()
+
     async def test_legitimate_long_message_is_not_refused(self):
         # Un message de 500 caractères (le maximum) entièrement en emojis reste sous la limite.
         comm = await self._connected_owner()

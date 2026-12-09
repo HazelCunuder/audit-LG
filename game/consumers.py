@@ -86,7 +86,7 @@ class GameConsumer(AsyncJsonWebsocketConsumer):
         if not isinstance(content, dict):
             await self._invalid()
             return
-        if content.get("type") != "answer":
+        if content.get("type") != "answer" or session.human is None:
             return
         request_id = content.get("request_id", "")
         if not isinstance(request_id, str):

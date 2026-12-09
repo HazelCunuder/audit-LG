@@ -378,6 +378,9 @@ class AIDownAlertTests(SimpleTestCase):
         self.assertNotIn("joueur", "\n".join(logs.output))
 
 
+DEBATE_CONTEXT = {"phase": "jour_debat", "alive_players": [], "legal_action_types": []}
+
+
 class DebateTimeLimitTests(SimpleTestCase):
     """FON-04 : un tour humain ne prolonge pas le débat au-delà de sa durée annoncée."""
 
@@ -386,8 +389,7 @@ class DebateTimeLimitTests(SimpleTestCase):
             self.calls = []
 
         def ask(self, key, pending, timeout_s=None):
-            self.calls.append(timeout_s)
-            return None
+            self.calls.append(timeout_s)  # renvoie None, comme un délai dépassé
 
     def _router(self, time_left):
         engine = GameEngine(rng=random.Random(1))
@@ -396,16 +398,15 @@ class DebateTimeLimitTests(SimpleTestCase):
         router = RouterProvider(engine, _StubAI(), human, threading.Event(), debate_time_left=lambda: time_left)
         return router, human
 
-    DEBATE = {"phase": "jour_debat", "alive_players": [], "legal_action_types": []}
 
     def test_debate_turn_is_capped_to_the_remaining_time(self):
         router, human = self._router(12.5)
-        router.get_action("human", dict(self.DEBATE))
+        router.get_action("human", dict(DEBATE_CONTEXT))
         self.assertEqual(human.calls, [12.5])
 
     def test_no_turn_when_the_debate_is_almost_over(self):
         router, human = self._router(0.4)
-        self.assertIsNone(router.get_action("human", dict(self.DEBATE)))
+        self.assertIsNone(router.get_action("human", dict(DEBATE_CONTEXT)))
         self.assertEqual(human.calls, [])
 
     def test_vote_is_not_capped(self):

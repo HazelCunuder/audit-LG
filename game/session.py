@@ -89,6 +89,9 @@ def _anonymized(engine: GameEngine | None) -> GameEngine | None:
         main_room_log=[],
         wolf_room_log=[],
     )
+    # La marque « effacée » voyage avec la copie : remplacer le moteur par la copie est
+    # une seule affectation, aucun lecteur ne peut voir « effacée » avec l'ancien moteur.
+    copy.purged = True
     return copy
 
 
@@ -156,9 +159,6 @@ class GameSession:
 
     def reset(self) -> None:
         self.engine: GameEngine | None = None
-        # Vrai une fois la partie effacée (RGPD-04) : `engine` n'est plus qu'une copie
-        # anonymisée, sans valeur de jeu (aucune partie active, aucun propriétaire).
-        self.purged = False
         # Vrai si la boucle de jeu s'est arrêtée sur une erreur (QUAL-01).
         self.interrupted = False
         self.owner: str | None = None  # clé de session Django du joueur
@@ -190,10 +190,16 @@ class GameSession:
         self._purge_timer: threading.Timer | None = getattr(self, "_purge_timer", None)
 
     # --- état -------------------------------------------------------------
+    @property
+    def purged(self) -> bool:
+        """Vrai une fois la partie effacée (RGPD-04) : `engine` n'est plus qu'une copie
+        anonymisée, sans valeur de jeu (aucune partie active, aucun propriétaire)."""
+        return getattr(self.engine, "purged", False)
+
     def _live_engine(self) -> GameEngine | None:
         """Le moteur de la partie en cours, ou None s'il n'y en a pas ou qu'elle a été effacée."""
         engine = self.engine  # lu une seule fois : une purge peut le remplacer
-        if self.purged or engine is None or engine.state is None:
+        if engine is None or engine.state is None or getattr(engine, "purged", False):
             return None
         return engine
 
@@ -310,7 +316,6 @@ class GameSession:
         rôles, propriétaire) et ferme les onglets qui la suivent encore."""
         self._cancel_purge_timer()
         group = self.group
-        self.purged = True
         self.engine = _anonymized(self.engine)
         self.human = None
         self.owner = None
@@ -520,7 +525,7 @@ class GameSession:
         if not at_night:
             self._notify()
 
-    def _public_ai_stats(self, over: bool) -> dict:
+    def _public_ai_stats(self, over: bool | None = None) -> dict:
         """Badge de transparence « modèle · jetons » affiché au joueur.
 
         Pendant la partie, il ne compte que les appels de jour. La nuit, seuls les
@@ -528,6 +533,8 @@ class GameSession:
         bloc au lever du jour, trahirait si la sorcière vit et ce qu'il lui reste de
         potions (FON-01). Le total, nuits comprises, n'est affiché qu'à la fin de la
         partie, quand tous les rôles sont révélés."""
+        if over is None:
+            over = self.finished
         with self._stats_lock:
             return dict(self.ai_stats if over else self._day_ai_stats)
 
@@ -580,7 +587,7 @@ class GameSession:
             "wolf_mates": [p.pseudo for p in state.wolves() if p.id != me.id] if wolf_visible else None,
             "thinking": self.thinking,
             "ai_down": self.ai_health.down,
-            "ai_stats": self._public_ai_stats(over),
+            "ai_stats": self._public_ai_stats(),
             "pending": pending,
             "debate_deadline": self.debate_deadline if state.phase == Phase.JOUR_DEBAT else None,
             "running": self.running,

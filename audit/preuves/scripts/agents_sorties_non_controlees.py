@@ -88,5 +88,13 @@ class PseudoInsteadOfId:
 votes, fallback = collect_votes(state2, PseudoInsteadOfId(), rng=random.Random(0))
 verdict(all(n == 1 for n in asked.values()) and len(fallback) == len(votes),
         f"cible « Sarah » au lieu de « ia_N » : 1 seul essai par joueur, {len(fallback)}/{len(votes)} votes tirés au sort")
-announce = ", ".join(f"{state2.players[v].pseudo} → {state2.players[t].pseudo}" for v, t in votes.items())
-print(f"   annonce publiée au joueur (rien n'indique le tirage au sort) : « 🗳️ Votes : {announce}. »")
+# IA-01 : annonce réellement publiée par le moteur pour ce même scénario.
+from engine.engine import GameEngine  # noqa: E402
+
+state3 = new_game("Camille", rng=random.Random(2), human_role=Role.VILLAGEOIS)
+moteur = GameEngine(rng=random.Random(0))
+moteur.state = state3
+moteur.run_day_cycle(PseudoInsteadOfId(), is_time_up=lambda: True)
+announce = next(e["text"] for e in state3.main_room_log if e["text"].startswith("🗳️"))
+marques = announce.count("(vote par défaut)")
+print(f"   [IA-01] annonce publiée par le moteur ({marques}/{len(votes)} votes signalés comme tirés au sort) : « {announce} »")

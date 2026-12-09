@@ -71,6 +71,9 @@ def play(request):
 
 @require_POST
 def abandon(request):
+    """Abandonne (ou, une fois terminée, efface) la partie du joueur : ses données sont
+    effacées du serveur et sa clé de joueur est oubliée (RGPD-04)."""
     if session.is_owner(_owner(request)):
         session.abandon()
+    request.session.pop("player_key", None)
     return redirect("home")

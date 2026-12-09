@@ -79,6 +79,30 @@ class ViewTests(SimpleTestCase):
         self.assertEqual(resp["Location"], "/jouer/")
         self.assertNotContains(owner.get("/"), "Partie déjà en cours")
 
+    def test_abandon_forgets_the_player_key(self):
+        """RGPD-04 : après « Abandonner », la clé de joueur est régénérée à la partie suivante."""
+        client = Client()
+        client.post("/nouvelle-partie/", WOLF_ALICE)
+        old_key = client.session["player_key"]
+        client.post("/abandonner/")
+        self.assertNotIn("player_key", client.session)
+        self.assertTrue(session.purged)
+        self.assertFalse(session.active)
+        client.post("/nouvelle-partie/", WOLF_ALICE)
+        self.assertNotEqual(client.session["player_key"], old_key)
+
+    def test_finished_game_can_be_erased_by_its_owner(self):
+        client = Client()
+        with self.settings(HUMAN_TIMEOUT_S=0.05, MAX_HUMAN_TIMEOUTS=0):
+            client.post("/nouvelle-partie/", WOLF_ALICE)
+            deadline = time.monotonic() + 20
+            while not (session.finished and not session.running) and time.monotonic() < deadline:
+                time.sleep(0.02)
+        self.assertTrue(session.finished)
+        client.post("/abandonner/")
+        self.assertTrue(session.purged)
+        self.assertFalse(session.active)
+
     def test_no_resume_link_after_abandon(self):
         owner = Client()
         owner.post("/nouvelle-partie/", WOLF_ALICE)
@@ -229,6 +253,7 @@ class WebSocketTests(SimpleTestCase):
         await ws_alice.connect()
         await ws_alice.receive_json_from()
         old_game_id = session.game_id
+        alice_key = alice.session["player_key"]  # oubliée à l'abandon (RGPD-04)
 
         await sync_to_async(alice.post)("/abandonner/")
         await sync_to_async(bob.post)("/nouvelle-partie/", {"pseudo": "Bob", "role": "loup"})
@@ -237,7 +262,7 @@ class WebSocketTests(SimpleTestCase):
         # Consumer suivant l'ancienne partie, appelé directement : même si le message
         # de fermeture n'était pas encore arrivé, l'action ne doit jamais être jouée.
         consumer = GameConsumer()
-        consumer.scope = {"session": {"player_key": alice.session["player_key"]}}
+        consumer.scope = {"session": {"player_key": alice_key}}
         consumer.game_id = old_game_id
         closed = []
 

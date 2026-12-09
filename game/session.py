@@ -8,6 +8,7 @@ WebSocket dès qu'il change.
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import json
 import random
 import threading
@@ -48,6 +49,34 @@ DEFAULT_MAX_GAME_DURATION_S = 45 * 60  # au-delà, la partie est abandonnée
 DEFAULT_MAX_HUMAN_TIMEOUTS = 3  # délais humains dépassés d'affilée avant abandon (0 = jamais)
 DEFAULT_MAX_GAMES_PER_IP_PER_HOUR = 3  # avec de vraies IA ; désactivé (0) avec FAKE_AI
 START_WINDOW_S = 3600
+# RGPD-04 : durée pendant laquelle une partie terminée reste en mémoire (écran de fin),
+# avant d'être effacée. Une partie abandonnée est effacée immédiatement.
+DEFAULT_GAME_RETENTION_S = 10 * 60
+
+
+def game_retention_s() -> float:
+    return getattr(settings, "GAME_RETENTION_S", DEFAULT_GAME_RETENTION_S)
+
+
+def _anonymized(engine: GameEngine | None) -> GameEngine | None:
+    """Copie de la partie sans aucune donnée personnelle : pseudo de l'humain vidé,
+    salons de discussion vides. Restent les identifiants, rôles et états des joueurs.
+
+    La copie est indépendante de l'original : le thread de jeu, qui peut encore
+    terminer un appel IA, écrit dans l'original, qui n'est plus référencé par la session.
+    """
+    if engine is None or engine.state is None:
+        return None
+    state = engine.state
+    copy = GameEngine(debate_duration_s=engine.debate_duration_s)
+    copy.state = dataclasses.replace(
+        state,
+        players={pid: dataclasses.replace(p, pseudo="" if p.is_human else p.pseudo)
+                 for pid, p in list(state.players.items())},
+        main_room_log=[],
+        wolf_room_log=[],
+    )
+    return copy
 
 
 def max_game_duration_s() -> float:
@@ -112,6 +141,9 @@ class GameSession:
 
     def reset(self) -> None:
         self.engine: GameEngine | None = None
+        # Vrai une fois la partie effacée (RGPD-04) : `engine` n'est plus qu'une copie
+        # anonymisée, sans valeur de jeu (aucune partie active, aucun propriétaire).
+        self.purged = False
         self.owner: str | None = None  # clé de session Django du joueur
         self.human: HumanProvider | None = None
         self.thinking: str | None = None
@@ -136,15 +168,24 @@ class GameSession:
         self.clients: int = getattr(self, "clients", 0)
         self._idle_timer: threading.Timer | None = getattr(self, "_idle_timer", None)
         self._max_timer: threading.Timer | None = getattr(self, "_max_timer", None)
+        self._purge_timer: threading.Timer | None = getattr(self, "_purge_timer", None)
 
     # --- état -------------------------------------------------------------
+    def _live_engine(self) -> GameEngine | None:
+        """Le moteur de la partie en cours, ou None s'il n'y en a pas ou qu'elle a été effacée."""
+        engine = self.engine  # lu une seule fois : une purge peut le remplacer
+        if self.purged or engine is None or engine.state is None:
+            return None
+        return engine
+
     @property
     def active(self) -> bool:
-        return self.engine is not None and self.engine.state is not None
+        return self._live_engine() is not None
 
     @property
     def finished(self) -> bool:
-        return self.active and self.engine.state.phase == Phase.TERMINEE
+        engine = self._live_engine()
+        return engine is not None and engine.state.phase == Phase.TERMINEE
 
     @property
     def group(self) -> str:
@@ -173,6 +214,7 @@ class GameSession:
                 old_human.cancel()
             old_group = self.group
             self._cancel_max_timer()
+            self._cancel_purge_timer()
             self.reset()
             # Les compteurs de présence et le minuteur d'abandon appartiennent à
             # l'ancienne partie : ses onglets ne doivent pas maintenir celle-ci en vie.
@@ -215,8 +257,12 @@ class GameSession:
             self.thinking = name
 
     def abandon(self) -> None:
-        """Arrête la partie tout de suite. Le thread de jeu peut finir son appel IA en cours,
-        mais la partie n'est plus « en cours » (plus de reprise possible, nouvelle partie permise)."""
+        """Arrête la partie tout de suite et efface ses données (RGPD-04). Le thread de jeu
+        peut finir son appel IA en cours, mais son résultat est ignoré. Nouvelle partie permise."""
+        with self._lock:
+            self._abandon_locked()
+
+    def _abandon_locked(self) -> None:
         self._cancel_idle_timer()
         self._cancel_max_timer()
         self._stop.set()
@@ -224,6 +270,35 @@ class GameSession:
             self.human.cancel()
         self.running = False
         self.thinking = None
+        self._purge()
+
+    def _purge(self) -> None:
+        """RGPD-04 : efface de la mémoire tout ce qui concerne la partie (pseudo, messages,
+        rôles, propriétaire) et ferme les onglets qui la suivent encore."""
+        self._cancel_purge_timer()
+        group = self.group
+        self.purged = True
+        self.engine = _anonymized(self.engine)
+        self.human = None
+        self.owner = None
+        self.thinking = None
+        self.debate_deadline = None
+        self._last_payload = None
+        with self._stats_lock:
+            self.ai_stats = {"model": None, "calls": 0, "total_tokens": 0}
+            self._day_ai_stats = {"model": None, "calls": 0, "total_tokens": 0}
+        self._gen = object()  # les threads de l'ancienne partie n'agissent plus sur la session
+        self._close_group(group)
+
+    def _cancel_purge_timer(self) -> None:
+        if self._purge_timer:
+            self._purge_timer.cancel()
+            self._purge_timer = None
+
+    def _purge_if_current(self, gen) -> None:
+        with self._lock:
+            if gen is self._gen and not self.running:
+                self._purge()
 
     # --- présence du client -------------------------------------------------
     def client_connected(self, game_id: str | None = None) -> None:
@@ -269,15 +344,13 @@ class GameSession:
         """Abandonne la partie si c'est toujours celle identifiée par `gen`
         (durée maximale atteinte, joueur inactif)."""
         with self._lock:
-            if gen is not self._gen or not self.running:
-                return
-        self.abandon()
+            if gen is self._gen and self.running:
+                self._abandon_locked()
 
     def _abandon_if_idle(self, gen) -> None:
         with self._lock:
-            if gen is not self._gen or self.clients:
-                return
-        self.abandon()
+            if gen is self._gen and not self.clients:
+                self._abandon_locked()
 
     # --- boucle de jeu (thread moteur) --------------------------------------
     @staticmethod
@@ -313,10 +386,18 @@ class GameSession:
                     say("🌙 La nuit tombe, le village s'endort…")
                     self._pause(stop)
         finally:
-            if gen is self._gen:
-                self._cancel_max_timer()
-                self.running = False
-                self.thinking = None
+            with self._lock:
+                current = gen is self._gen
+                if current:
+                    self._cancel_max_timer()
+                    self.running = False
+                    self.thinking = None
+                    # RGPD-04 : l'écran de fin reste disponible un moment, puis tout est effacé.
+                    self._cancel_purge_timer()
+                    self._purge_timer = threading.Timer(game_retention_s(), self._purge_if_current, args=(gen,))
+                    self._purge_timer.daemon = True
+                    self._purge_timer.start()
+            if current:
                 self.publish()
 
     # --- diffusion ----------------------------------------------------------
@@ -374,7 +455,7 @@ class GameSession:
         if not at_night:
             self.publish()
 
-    def _public_ai_stats(self) -> dict:
+    def _public_ai_stats(self, over: bool) -> dict:
         """Badge de transparence « modèle · jetons » affiché au joueur.
 
         Pendant la partie, il ne compte que les appels de jour. La nuit, seuls les
@@ -382,14 +463,14 @@ class GameSession:
         bloc au lever du jour, trahirait si la sorcière vit et ce qu'il lui reste de
         potions (FON-01). Le total, nuits comprises, n'est affiché qu'à la fin de la
         partie, quand tous les rôles sont révélés."""
-        over = self.finished
         with self._stats_lock:
             return dict(self.ai_stats if over else self._day_ai_stats)
 
     def snapshot(self) -> dict:
-        if not self.active:
+        engine, human = self._live_engine(), self.human  # lus une seule fois : une purge peut les effacer
+        if engine is None:
             return {"active": False}
-        state = self.engine.state
+        state = engine.state
         me = next(p for p in state.players.values() if p.is_human)
         over = state.phase == Phase.TERMINEE
         names = {pid: p.pseudo for pid, p in state.players.items()}
@@ -411,7 +492,7 @@ class GameSession:
                 "role": p.role.value if reveal else None,
                 "role_label": ROLE_LABELS[p.role] if reveal else None,
             })
-        pending = self.human.pending if self.human else None
+        pending = human.pending if human else None
         winner = state.winner
         return {
             "active": True,
@@ -434,7 +515,7 @@ class GameSession:
             "wolf_mates": [p.pseudo for p in state.wolves() if p.id != me.id] if wolf_visible else None,
             "thinking": self.thinking,
             "ai_down": self.ai_health.down,
-            "ai_stats": self._public_ai_stats(),
+            "ai_stats": self._public_ai_stats(over),
             "pending": pending,
             "debate_deadline": self.debate_deadline if state.phase == Phase.JOUR_DEBAT else None,
             "running": self.running,

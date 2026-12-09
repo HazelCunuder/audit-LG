@@ -240,6 +240,91 @@ class GhostGameTests(SimpleTestCase):
     def test_game_is_abandoned_after_consecutive_human_timeouts(self):
         session.start("owner", "Alice", Role.LOUP)  # le loup humain est sollicité dès la 1re nuit
         session.client_connected(session.game_id)
+        human = session.human  # effacé de la session à l'abandon (RGPD-04)
         self.assertTrue(wait_until(lambda: not session.running, timeout=10))
         self.assertFalse(session.finished)  # arrêtée pour inactivité, pas arrivée au bout
-        self.assertGreaterEqual(session.human.consecutive_timeouts, 3)
+        self.assertGreaterEqual(human.consecutive_timeouts, 3)
+
+
+@override_settings(FAKE_AI=True, FAKE_AI_DELAY_S=0, PHASE_PAUSE_S=0, HUMAN_TIMEOUT_S=0.05, DEBATE_DURATION_S=5,
+                   MAX_HUMAN_TIMEOUTS=0, IDLE_ABANDON_S=30)
+class RetentionTests(SimpleTestCase):
+    """RGPD-04 : les données d'une partie ne restent pas en mémoire sans limite."""
+
+    def setUp(self):
+        session.abandon()
+        session.reset()
+
+    def tearDown(self):
+        session.abandon()
+
+    def _write_personal_data(self):
+        session.engine.state.main_room_log.append({"author": "human", "text": "J'habite rue des Lilas"})
+
+    def _assert_purged(self):
+        # Il ne reste qu'une copie anonymisée et inerte : aucune donnée personnelle.
+        self.assertTrue(session.purged)
+        self.assertFalse(session.active)
+        state = session.engine.state
+        self.assertEqual(state.players["human"].pseudo, "")
+        self.assertEqual(state.main_room_log, [])
+        self.assertEqual(state.wolf_room_log, [])
+        self.assertNotIn("Lilas", repr(state))
+        self.assertNotIn("Camille", repr(state))
+        self.assertIsNone(session.human)
+        self.assertIsNone(session.owner)
+        self.assertFalse(session.is_owner("owner"))
+        self.assertEqual(session.snapshot(), {"active": False})
+
+    def test_abandon_erases_the_game_immediately(self):
+        session.start("owner", "Camille Durand")
+        self._write_personal_data()
+        session.abandon()
+        self._assert_purged()
+
+    @override_settings(IDLE_ABANDON_S=0.1)
+    def test_automatic_abandon_erases_the_game(self):
+        session.start("owner", "Camille Durand")
+        self._write_personal_data()
+        self.assertTrue(wait_until(lambda: session.purged, timeout=5))
+        self._assert_purged()
+
+    @override_settings(GAME_RETENTION_S=0.3)
+    def test_finished_game_is_kept_for_the_end_screen_then_erased(self):
+        session.start("owner", "Camille Durand")
+        self.assertTrue(wait_until(lambda: session.finished and not session.running))
+        self.assertTrue(session.is_owner("owner"))  # écran de fin encore disponible
+        self.assertTrue(wait_until(lambda: session.purged, timeout=5))
+        self._assert_purged()
+
+    @override_settings(GAME_RETENTION_S=0.3)
+    def test_retention_timer_of_an_old_game_does_not_erase_the_new_one(self):
+        session.start("owner", "Camille Durand")
+        self.assertTrue(wait_until(lambda: session.finished and not session.running))
+        with self.settings(HUMAN_TIMEOUT_S=30):
+            session.start("owner", "Camille Durand", Role.LOUP)
+        time.sleep(0.6)
+        self.assertIsNotNone(session.engine)
+        self.assertTrue(session.running)
+
+    def test_game_thread_writing_after_the_purge_does_not_restore_data(self):
+        session.start("owner", "Camille Durand")
+        original = session.engine.state
+        session.abandon()
+        original.main_room_log.append({"author": "human", "text": "écrit après la purge"})
+        self.assertEqual(session.engine.state.main_room_log, [])
+
+    def test_new_game_after_a_purge_is_active(self):
+        session.start("owner", "Camille Durand")
+        session.abandon()
+        session.start("owner", "Alice")
+        self.assertFalse(session.purged)
+        self.assertTrue(session.active)
+        self.assertEqual(session.snapshot()["me"]["pseudo"], "Alice")
+
+    def test_late_ai_call_of_an_abandoned_game_is_ignored(self):
+        session.start("owner", "Alice")
+        gen = session._gen
+        session.abandon()
+        session._record_ai_call(gen, "tardif", {"total_tokens": 5})
+        self.assertEqual(session.ai_stats["calls"], 0)

@@ -1,9 +1,8 @@
 # Lancer depuis la racine du dépôt : python audit/preuves/scripts/verifications_complementaires.py  (SEC-02, RGPD-04, FON-06, FON-03, COUT-05, PERF-01)
 import os, sys, time, random, json
-sys.path.insert(0, os.getcwd())
-os.environ.update(DJANGO_SETTINGS_MODULE="config.settings", FAKE_AI="1", FAKE_AI_DELAY_S="0.01",
-                  PHASE_PAUSE_S="0.01", IDLE_ABANDON_S="0.5", DEBATE_DURATION_S="2", HUMAN_TIMEOUT_S="1")
-import django; django.setup()
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from _commun import setup  # réglages de test, clé jetable (obligatoire depuis SEC-03)
+setup(FAKE_AI_DELAY_S="0.01", PHASE_PAUSE_S="0.01", IDLE_ABANDON_S="0.5", DEBATE_DURATION_S="2", HUMAN_TIMEOUT_S="1")
 from django.test import Client
 from game.session import session
 

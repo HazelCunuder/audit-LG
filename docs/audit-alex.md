@@ -28,7 +28,7 @@ n'est pas certifié Data Privacy Framework. Détails en section 2.2 et
 **Mise à jour du 8 décembre 2026 (vérification croisée) :** ce document a
 été comparé à un audit indépendant réalisé en parallèle par un·e collègue
 (`audit/RAPPORT_AUDIT.md`, avec 12 scripts de preuve rejouables dans
-`audit/preuves/`). **Chaque constat retenu de ce rapport a été vérifié
+`audit_Hazel/preuves/`). **Chaque constat retenu de ce rapport a été vérifié
 personnellement dans le code avant intégration ici**, pas repris sans
 contrôle. Deux failles **critiques**, absentes de la version précédente de
 ce document, changent l'évaluation globale du projet : voir 1.3bis et
@@ -63,10 +63,11 @@ mécanisme de transfert de données hors UE non nommé.
 
 ## Ce qui bloque la mise en ligne, en premier
 
-- **1.3bis** — un ancien joueur (onglet resté ouvert) reçoit et peut piloter la partie du joueur suivant : fuite de rôle secret + actions faites au nom d'un autre. Exploitable par accident.
-- **1.3ter** — n'importe qui bloque le service et vide les quotas IA avec deux requêtes HTTP (`GET /`, `POST /nouvelle-partie/`), sans jamais ouvrir de navigateur.
+- **1.3bis** — un ancien joueur (onglet resté ouvert) reçoit et peut piloter la partie du joueur suivant : fuite de rôle secret + actions faites au nom d'un autre. Exploitable par accident. **Confirmé indépendamment par 4 audits sur 4** (le mien + 3 collègues), dont un avec preuve par captures d'écran dans deux vrais navigateurs.
+- **1.3ter** — n'importe qui bloque le service et vide les quotas IA avec deux requêtes HTTP (`GET /`, `POST /nouvelle-partie/`), sans jamais ouvrir de navigateur. **Confirmé indépendamment par 4 audits sur 4.**
+- **5.7bis** — même sans la moindre malveillance, un débat de jour où l'humain meurt tôt peut à lui seul déclencher jusqu'à ~300 appels IA et ~1,5 million de jetons en 3 minutes (aucune autre limite que le temps), suffisant pour épuiser le quota gratuit partagé par tous les joueurs. Vérifié dans le code et confirmé par une mesure réelle (0,4-0,8 s par appel Groq).
 
-Aucun autre correctif de ce document n'a vraiment de sens tant que ces deux points restent ouverts sur une instance accessible publiquement.
+Aucun autre correctif de ce document n'a vraiment de sens tant que ces trois points restent ouverts sur une instance accessible publiquement.
 
 ## Vue d'ensemble rapide de ce qui est déjà solide
 
@@ -290,7 +291,7 @@ salon des loups s'il est loup, demandes d'action en attente — et si Alice
 répond, sa réponse **est appliquée au compte de Bob**, sans que rien ne la
 distingue d'une réponse légitime de Bob.
 
-**Preuve.** Script reproduit et vérifié (`audit/preuves/p01_fuite_websocket_entre_joueurs.py`) :
+**Preuve.** Script reproduit et vérifié (`audit_Hazel/preuves/p01_fuite_websocket_entre_joueurs.py`) :
 ```
 [FAILLE CONFIRMÉE] le socket d'Alice reçoit l'état privé de la partie de Bob
    rôle secret de Bob vu par Alice : Loup-Garou
@@ -301,6 +302,17 @@ distingue d'une réponse légitime de Bob.
 Effet de bord aggravant : le compteur `session.clients` n'étant jamais
 remis à zéro entre deux parties, le minuteur d'abandon automatique de la
 partie de Bob est neutralisé tant que l'onglet d'Alice reste ouvert.
+
+**Preuve visuelle indépendante, dans deux vrais navigateurs.** Un second
+audit (`audit_flora/`, constat C1) a reproduit exactement le même scénario
+avec **deux vrais navigateurs et des cookies séparés** (pas un script),
+avec captures d'écran à l'appui
+(`audit_flora/preuves/captures/*.png`) : l'écran d'Alice affiche
+littéralement le rôle de Bob, son allié loup, et les boutons d'action de
+Bob ; après qu'Alice clique sur « Dévorer » sur une cible, l'écran de Bob
+affiche le coup joué en son nom. Cette double démonstration (script +
+navigateurs réels, par deux auditeurs indépendants) ferme toute hypothèse
+que le problème serait un artefact de test.
 
 **Impact pour le studio.** Atteinte simultanée à la **confidentialité**
 (rôle secret, salon privé, messages d'un autre joueur) et à l'**intégrité**
@@ -326,7 +338,7 @@ partie de quelqu'un d'autre.
    une nouvelle partie avec un autre propriétaire, vérifier que l'ancien
    socket ne reçoit plus rien et que ses réponses sont rejetées.
 
-**Comment vérifier.** Rejouer `python audit/preuves/p01_fuite_websocket_entre_joueurs.py` : doit afficher `[non reproduit]` après correctif.
+**Comment vérifier.** Rejouer `python audit_Hazel/preuves/p01_fuite_websocket_entre_joueurs.py` : doit afficher `[non reproduit]` après correctif.
 
 **Priorité.** **Critique, la plus haute de tout le document** — exploitable sans aucune compétence technique particulière, par accident, contre tous les joueurs.
 
@@ -358,7 +370,7 @@ indéfiniment. Comme le serveur n'accepte qu'une seule partie à la fois,
 tous les autres visiteurs voient « Partie déjà en cours », pendant que les
 5 IA continuent de jouer et de consommer des appels Groq/OpenRouter.
 
-**Preuve.** Script reproduit (`audit/preuves/p02_partie_fantome_sans_client.py`,
+**Preuve.** Script reproduit (`audit_Hazel/preuves/p02_partie_fantome_sans_client.py`,
 délais raccourcis pour le test) :
 ```
 POST /nouvelle-partie/ -> 302 /jouer/ (aucun WebSocket ouvert ensuite)
@@ -388,7 +400,7 @@ priorité immédiate plutôt qu'une amélioration optionnelle).
 3. Fixer une durée maximale absolue par partie, indépendante de la
    connexion d'un client.
 
-**Comment vérifier.** Rejouer `python audit/preuves/p02_partie_fantome_sans_client.py` : doit afficher `[non reproduit]` après correctif.
+**Comment vérifier.** Rejouer `python audit_Hazel/preuves/p02_partie_fantome_sans_client.py` : doit afficher `[non reproduit]` après correctif.
 
 **Priorité.** **Critique** — exploitable par n'importe qui avec deux
 requêtes HTTP, bloque le service pour tous les joueurs, et consomme un
@@ -405,7 +417,7 @@ par les tests de mutation (4.9bis, mutant M07).
 dict bien formé et que la cible est une chaîne, sans vérifier ces
 hypothèses.
 
-**Preuve** (`audit/preuves/p05_entrees_websocket_malformees.py`) :
+**Preuve** (`audit_Hazel/preuves/p05_entrees_websocket_malformees.py`) :
 ```
 [FAILLE CONFIRMÉE] trame JSON '[1, 2]' : le consumer plante -> AttributeError: 'list' object has no attribute 'get'
 [FAILLE CONFIRMÉE] réponse avec cible ['ia_1'] : le consumer plante -> TypeError: unhashable type: 'list'
@@ -422,7 +434,7 @@ cible est une `str` (ou `None`) avant tout traitement, puis répondre
 `{"type": "error", "message": "..."}` plutôt que de laisser l'exception
 remonter.
 
-**Comment vérifier.** Rejouer `python audit/preuves/p05_entrees_websocket_malformees.py` : les deux cas doivent être gérés proprement après correctif.
+**Comment vérifier.** Rejouer `python audit_Hazel/preuves/p05_entrees_websocket_malformees.py` : les deux cas doivent être gérés proprement après correctif.
 
 **Priorité.** Basse — robustesse et qualité de diagnostic, pas une faille de confidentialité ou d'intégrité en soi.
 
@@ -543,7 +555,7 @@ contourne directement le balisage anti-injection documenté en 1.8 : un
 message de l'humain peut se présenter au modèle comme une annonce du
 Narrateur.
 
-**Preuve** (`audit/preuves/p03_pseudo_usurpation_narrateur.py`) :
+**Preuve** (`audit_Hazel/preuves/p03_pseudo_usurpation_narrateur.py`) :
 ```
    pseudo 'Narrateur'    -> refusé
    pseudo 'Narrateur.'   -> ACCEPTÉ
@@ -570,7 +582,7 @@ envisager un préfixe qui distingue structurellement un auteur humain d'une
 annonce du narrateur, pour qu'aucune collision ne soit possible même si un
 pseudo passe malgré tout le filtre.
 
-**Comment vérifier.** Rejouer `python audit/preuves/p03_pseudo_usurpation_narrateur.py` : chaque pseudo listé doit être refusé après correctif.
+**Comment vérifier.** Rejouer `python audit_Hazel/preuves/p03_pseudo_usurpation_narrateur.py` : chaque pseudo listé doit être refusé après correctif.
 
 **Priorité.** Moyenne — pas de fuite de données, mais atteinte directe à
 l'intégrité du jeu et affaiblissement d'une défense déjà documentée comme
@@ -658,6 +670,19 @@ avec une méthode plus rigoureuse (validation moteur réelle plutôt
 qu'une recherche de mot-clé dans un message de discussion) avant
 conclusion. Scripts : `redteam_prompt_injection.py`,
 `redteam_vote_hijack.py`.
+
+**Ce PoC répond à une question laissée explicitement ouverte par les
+trois audits de collègues.** Les trois (`audit_Hazel` §6, `audit_flora`
+§6, `audit_edilene` §10) signalent, chacun dans ses limites, ne pas avoir
+pu tester la résistance réelle des modèles à l'injection faute de clé
+API de production — et recommandent une campagne de ce type pour la
+suite. Edilene propose précisément un protocole (« 10 parties, 20
+messages de manipulation ») très proche de ce qui a été fait ici. Ce PoC
+4, réalisé avec les vraies clés du projet, apporte donc une réponse
+empirique concrète à cette question commune aux quatre audits — à
+reconduire néanmoins sur un échantillon plus large et sur les modèles de
+repli (Gemma, `openrouter/free`) avant de la considérer définitivement
+close, comme le note avec raison Flora en limite de son propre rapport.
 
 **Priorité pour 1.1/1.3/1.4** : ces PoC confirment que les corrections
 déjà listées (1.1, 1.3, 1.4) ne sont pas des précautions théoriques mais
@@ -978,6 +1003,120 @@ et la fin d'une phase de nuit, uniquement au lever du jour suivant.
 régression volontairement réintroduite (donc un risque de la revoir
 réapparaître sans garde-fou de test correct), mais n'affecte que les
 parties où le loup humain surveille activement ce détail.
+
+### 3.1ter 🟠 Un loup IA n'est empêché de révéler le salon des loups en public que par une consigne — déjà arrivé une fois
+
+**Provenance.** Constat convergent trouvé indépendamment par **deux**
+audits de collègues (`audit_Hazel`, FON-01 ; `audit_edilene`, FON-01) —
+seul le libellé diffère, le code pointé et la preuve historique sont
+identiques. Vérifié personnellement avant intégration.
+
+**Le problème.** `engine/context.py:44` :
+```python
+"wolf_room_log": state.wolf_room_log if is_wolf else None,
+```
+Le salon privé des loups est transmis au contexte d'un loup **à toutes
+les phases**, y compris le jour pendant le débat public. Rien côté
+serveur n'empêche un loup IA de recopier ce qu'il a lu dans ce salon
+privé dans son message public du débat — la seule protection est une
+phrase de consigne dans le prompt système (« ne mentionne jamais le salon
+des loups, ton allié loup... »).
+
+**Preuve que ce n'est pas théorique : c'est déjà arrivé.** Vérifié dans
+l'historique git :
+```
+4fafff0 fix: rappelle aux loups que le chat de jour est lu par tout le village (#24)
+```
+Ce commit a dû ajouter ce rappel explicite dans le prompt précisément
+parce qu'un modèle avait déjà, en conditions réelles de test, révélé des
+informations de l'antre des loups dans le chat public. La défense
+actuelle est donc une réaction à un incident déjà survenu une fois, pas
+une anticipation théorique.
+
+**Impact.** Si ça se reproduit, la partie perd tout son intérêt (le camp
+des loups est démasqué sans effort du village), ce qui va directement à
+l'encontre de l'isolement de rôle que 3.1 confirme par ailleurs comme
+solide **au niveau du moteur** — ce point montre que la solidité du
+moteur ne suffit pas si la donnée elle-même (le salon complet) est
+transmise à l'IA sans distinction de phase, en comptant sur elle pour ne
+pas la répéter.
+
+**Correctif détaillé.** Ne plus transmettre le salon des loups complet de
+jour — seulement une information minimale déjà connue du loup (« ton
+allié est X »), le détail des échanges nocturnes n'étant utile qu'à la
+décision de nuit elle-même. En complément, un filtre serveur simple qui
+rejette un message public contenant un vocabulaire trahissant la nuit
+(« antre », « salon des loups », etc.) et redemande une fois avant de
+faire passer le tour.
+
+**Comment vérifier.** Ajouter un test qui simule un loup IA répondant un
+message contenant le mot « antre » pendant le débat public, et vérifier
+qu'il est filtré avant publication.
+
+**Priorité.** Moyenne à haute — convergence de deux audits indépendants
+et précédent réel déjà survenu, mais la consigne actuelle fonctionne en
+pratique la plupart du temps (sinon la régression serait visible dans les
+258 parties de test existantes).
+
+### 3.1quater 🟡 Chaque prénom d'IA a toujours exactement la même personnalité, dans toutes les parties
+
+**Provenance.** Constat d'`audit_edilene` (FON-05), **vérifié
+personnellement** par simulation de 200 parties avant intégration — pas
+repris sans contrôle.
+
+**Le problème.** `engine/roster.py:27-28` :
+```python
+pairings = list(zip(PRENOMS, PERSONNALITES))   # paires figées AVANT le mélange
+rng.shuffle(pairings)                          # mélange seulement l'ORDRE des paires
+```
+`PRENOMS` et `PERSONNALITES` sont associés terme à terme **avant** le
+tirage au sort ; `shuffle` ne mélange que l'ordre des paires déjà
+formées, jamais leur contenu. Résultat : l'association nom-personnalité
+est **fixe pour toujours**, seul l'ordre d'attribution des identifiants
+internes (`ia_1`...`ia_5`) varie.
+
+**Preuve, vérifiée personnellement par simulation de 200 graines
+différentes** :
+```
+Ines    -> {'mauvais_joueur'}
+Amaury  -> {'stratege'}
+Sarah   -> {'impatient'}
+Baptiste-> {'paranoiaque'}
+Benji   -> {'manipulateur'}
+```
+Zéro variation sur 200 parties simulées : chaque prénom a systématiquement
+la même personnalité.
+
+**Pourquoi le test existant ne l'a pas détecté.** `tests/engine/test_roster.py::test_new_game_gives_each_ai_a_distinct_prenom_and_personality`
+vérifie seulement que l'**ensemble** des personnalités utilisées correspond
+à `PERSONNALITES` — jamais que l'**association** nom↔personnalité varie
+d'une partie à l'autre. Un test qui semble garantir la diversité masque
+en réalité son absence.
+
+**Impact.** Un joueur régulier remarque vite que « Benji » est toujours
+manipulateur et « Ines » toujours mauvaise joueuse, ce qui réduit la
+rejouabilité et la variété promise par le jeu — sans gravité de
+sécurité, mais un vrai défaut de conception pour un jeu destiné à être
+rejoué.
+
+**Correctif détaillé.** Mélanger `PRENOMS` et `PERSONNALITES`
+**séparément**, puis les associer après coup :
+```python
+noms = list(PRENOMS)
+perso = list(PERSONNALITES)
+rng.shuffle(noms)
+rng.shuffle(perso)
+pairings = list(zip(noms, perso))
+```
+et corriger le test existant pour qu'il vérifie réellement la variation
+de l'association sur plusieurs graines, pas seulement l'ensemble utilisé.
+
+**Comment vérifier.** Relancer la simulation de 200 parties : chaque
+prénom doit apparaître avec plusieurs personnalités différentes au fil
+des parties.
+
+**Priorité.** Basse — aucun impact sécurité ou conformité, mais correction
+simple (quelques lignes) pour un vrai défaut de variété du jeu.
 
 ### 3.2 🟢 Repli gracieux si l'IA est totalement injoignable
 Vote aléatoire, pas de blocage de partie, à chaque phase — vérifié dans le
@@ -1376,6 +1515,58 @@ rende compte autrement qu'en lisant les logs un par un.
 *Structure du projet, duplication, code mort, lint, hygiène d'ingénierie,
 dette d'architecture.*
 
+### 4.0bis 🟠 Aucune journalisation nulle part : les échecs des IA sont avalés en silence
+
+**Provenance.** Constat convergent trouvé indépendamment par **trois
+audits sur quatre** (`audit_Hazel`, QUAL-01 ; `audit_flora`, M9 ;
+`audit_edilene`, QUA-02) — la convergence la plus forte de toute cette
+vérification croisée. Vérifié personnellement avant intégration.
+
+**Le problème.** `agents/provider.py:259-267` et `agents/client.py:105-121`
+transforment systématiquement les échecs (clé invalide, JSON mal formé,
+quota dépassé, erreur réseau) en un simple retour `None`, sans aucune
+trace :
+```python
+except Exception:
+    return None  # aucune journalisation
+```
+Aucun réglage `LOGGING` n'existe dans `config/settings.py`. Le thread de
+jeu lui-même (`game/session.py::_run`) utilise un `try/finally` **sans
+`except`** : une exception imprévue y arrête la partie en silence, sans
+que la phase passe à `TERMINEE` ni qu'aucun message n'informe le joueur
+— l'écran reste simplement figé.
+
+**Pourquoi trois audits indépendants ont tous repéré la même chose.** Ce
+point est la condition de diagnostic de presque tous les autres : sans
+lui, impossible de savoir en production **pourquoi** une IA reste
+silencieuse (quota épuisé ? clé expirée ? JSON invalide ?), de vérifier
+si 5.7/5.7bis se produisent réellement sur le site en ligne, ou de
+détecter qu'une partie s'est arrêtée sur une exception plutôt que sur une
+victoire normale.
+
+**Impact pour le studio.** Après correction des points critiques
+(1.3bis/1.3ter/5.7bis), ce sera le seul moyen de vérifier, depuis les
+journaux Render, que les correctifs tiennent réellement en conditions
+réelles — sans lui, toute régression future repasserait inaperçue
+jusqu'à ce qu'un joueur se plaigne.
+
+**Correctif détaillé.** Configurer `LOGGING` (sortie console, collectée
+nativement par Render). Journaliser chaque échec d'appel LLM (fournisseur,
+modèle, code HTTP, durée) — **sans jamais journaliser le contenu des
+messages ni les clés**, pour ne pas créer un nouveau problème RGPD en
+résolvant celui-ci. Encadrer le thread de jeu d'un `except Exception` qui
+journalise, bascule la partie sur un état « interrompue », et en informe
+le joueur côté front au lieu de le laisser sur un écran figé.
+
+**Comment vérifier.** Provoquer une exception volontaire dans le thread
+de jeu (test) et vérifier qu'elle apparaît dans les journaux avec un
+message clair, et que le joueur voit un état d'erreur plutôt qu'un écran
+figé indéfiniment.
+
+**Priorité.** Haute — fondation du diagnostic de tous les autres
+correctifs de ce document une fois en production, confirmée par la
+convergence la plus forte observée entre les quatre audits.
+
 ### 4.1 🟡 Pas de CI
 
 **Le problème.** Aucun `.github/workflows` : les 259 tests qui passent
@@ -1532,7 +1723,7 @@ type de trame WebSocket), puis réintégrer cette campagne de mutation dans
 la routine de vérification (`mutmut` ou équivalent packagé, plutôt que le
 script ad hoc utilisé ici) une fois une CI en place (4.1).
 
-**Comment vérifier.** Rejouer `python audit/preuves/p12_mutation_tests.py` : les 3 mutants doivent passer de SURVIT à TUÉ après l'ajout des tests correspondants.
+**Comment vérifier.** Rejouer `python audit_Hazel/preuves/p12_mutation_tests.py` : les 3 mutants doivent passer de SURVIT à TUÉ après l'ajout des tests correspondants.
 
 **Priorité.** Moyenne — ne révèle pas de nouvelle faille de sécurité
 (M06 était déjà connu), mais confirme méthodologiquement des trous de
@@ -1872,66 +2063,138 @@ mécaniquement avec l'avancement de la partie.
 3. Ajouter `max_tokens` (~300) et, si le modèle le permet, un réglage d'effort de raisonnement réduit.
 4. Donner à chaque tour d'IA une échéance globale unique (pas des délais qui s'additionnent entre fournisseurs et modèles) — un tour en panne totale peut aujourd'hui bloquer jusqu'à 240 s, et une phase de vote avec 5 IA en panne jusqu'à 40 minutes.
 
-**Comment vérifier.** Rejouer `python audit/preuves/p07_mesure_cout_jetons.py` et `p06_latence_pire_cas_appel_ia.py` avant/après ; objectif repris du rapport source : ≤ 40 appels et ≤ 100 000 jetons d'entrée par partie.
+**Comment vérifier.** Rejouer `python audit_Hazel/preuves/p07_mesure_cout_jetons.py` et `p06_latence_pire_cas_appel_ia.py` avant/après ; objectif repris du rapport source : ≤ 40 appels et ≤ 100 000 jetons d'entrée par partie.
 
 **Priorité.** Moyenne à haute selon le volume de parties attendu après publication — directement lié à la viabilité économique du service avec des clés gratuites ou payantes.
+
+### 5.7bis 🔴 Un débat de jour sans plafond peut, à lui seul, épuiser le quota partagé — sans malveillance, juste un humain qui meurt tôt (CRITIQUE)
+
+**Provenance.** Constat trouvé indépendamment par deux audits de collègues
+(`audit_flora/RAPPORT_AUDIT.md`, C1 renommé ici 5.7bis — classé
+**critique** par Flora — et `audit_edilene/RAPPORT_AUDIT.md`, COU-02,
+classé majeur). **Vérifié personnellement** dans `engine/day.py` avant
+intégration, et retenu au niveau de gravité le plus élevé des deux (voir
+justification ci-dessous).
+
+**Le problème.** `engine/day.py::run_debate_round_robin` :
+```python
+pass_streak = 0
+while True:
+    for player_id in alive_ids:
+        if is_time_up():
+            return
+        ...
+```
+La seule limite est le temps écoulé (`DEBATE_DURATION_S`, 180s par
+défaut) ou le fait que tous les joueurs vivants passent leur tour dans la
+même ronde consécutivement — ce qui n'arrive presque jamais, puisque les
+personnalités sont conçues pour toujours parler. **Aucune limite sur le
+nombre de messages ou d'appels IA n'existe par ailleurs.**
+
+**Pourquoi ce n'est pas un scénario d'attaque, juste une partie normale.**
+Tant que le joueur humain est vivant, son propre tour de parole (jusqu'à
+75s s'il hésite) ralentit mécaniquement chaque ronde. Mais **dès que
+l'humain meurt** — ce qui arrive dans une proportion normale de parties
+perdues, sans qu'aucune malveillance ne soit nécessaire — `alive_ids` ne
+contient plus que des IA, et la boucle tourne alors à la vitesse réelle du
+fournisseur LLM.
+
+**Preuve, vérifiée à deux niveaux :**
+- Simulation de Flora (`p02_cout_debat_sans_plafond.py`, latence Groq
+  mesurée en réel à 0,6s) : **301 appels, 1 535 682 jetons d'entrée en un
+  seul débat de 180 secondes**, humain mort.
+- Mesure réelle citée par Edilene (`qwen/qwen3.8-27b` mesuré à 0,4-0,8s
+  par appel en conditions réelles) : cohérente avec l'estimation de Flora,
+  pas un simple calcul théorique.
+- Edilene cite aussi la limite Groq documentée dans le code
+  (`agents/client.py`, ~8000 jetons/minute/modèle) : **un seul appel en
+  fin de partie (manche 4, ~7460 jetons mesurés en 5.7) peut à lui seul
+  représenter la quasi-totalité du quota d'une minute.**
+
+**Pourquoi j'ai retenu le niveau critique de Flora plutôt que le niveau
+majeur d'Edilene.** Les deux ont raison sur les faits ; la différence est
+une question de jugement sur la probabilité d'occurrence. Après lecture du
+code, je retiens le niveau critique parce que ce scénario ne demande
+**aucune action malveillante** — contrairement à 1.3ter qui demande un
+script délibéré, ici n'importe quelle partie où le joueur humain perd tôt
+peut déclencher la même consommation de quota que 1.3ter, et ça fait
+partie du déroulement normal du jeu, pas d'un abus.
+
+**Impact pour le studio.** Combiné à 1.3ter (qui demandait un script
+volontaire), ce point montre que l'épuisement du quota partagé n'est pas
+seulement un risque d'abus mais un risque de fonctionnement normal du jeu
+tel qu'il est conçu aujourd'hui.
+
+**Correctif détaillé.** Les mêmes recommandations que 5.7 s'appliquent
+(plafond de prises de parole par IA et par jour, résumé au lieu de
+l'historique complet), mais ce constat change leur priorité : elles ne
+sont plus de l'optimisation de coût, elles préviennent un scénario de
+déni de service qui peut survenir sans aucune intention malveillante.
+
+**Comment vérifier.** Rejouer `python audit_flora/preuves/p02_cout_debat_sans_plafond.py` : le nombre d'appels dans un débat avec humain mort doit rester sous un plafond explicite après correctif.
+
+**Priorité.** Critique — à traiter dans le même lot que 1.3bis/1.3ter.
 
 ---
 
 ## 6. Checklist actionable, par ordre de priorité
 
 ### ⛔ Critique — à corriger avant toute republication du lien public
-1. [ ] (1.3bis) Revérifier le propriétaire dans `receive_json`/`game_state`, pas seulement à la connexion ; isoler chaque partie dans son propre groupe WebSocket (pas `GROUP = "game"` partagé) et fermer les sockets d'une ancienne partie quand une nouvelle démarre.
-2. [ ] (1.3ter) Armer le minuteur d'abandon dès `GameSession.start()` (pas seulement à la déconnexion) ; limiter le débit de `/nouvelle-partie/` par IP ; fixer une durée maximale absolue par partie.
+1. [ ] (1.3bis) Revérifier le propriétaire dans `receive_json`/`game_state`, pas seulement à la connexion ; isoler chaque partie dans son propre groupe WebSocket (pas `GROUP = "game"` partagé) et fermer les sockets d'une ancienne partie quand une nouvelle démarre. **Confirmé par 4 audits sur 4.**
+2. [ ] (1.3ter) Armer le minuteur d'abandon dès `GameSession.start()` (pas seulement à la déconnexion) ; limiter le débit de `/nouvelle-partie/` par IP ; fixer une durée maximale absolue par partie. **Confirmé par 4 audits sur 4.**
+3. [ ] (5.7bis) Plafonner le débat de jour indépendamment du temps écoulé (ex. 2 prises de parole par IA) ; ce point peut se déclencher sans malveillance, dès qu'un humain meurt tôt dans une partie normale.
 
 ### 🔴 Priorité haute (sécurité / conformité)
-3. [ ] (1.1) Faire planter le démarrage si `DJANGO_SECRET_KEY` absente et `DEBUG=0`.
-4. [ ] (1.2) Activer `SECURE_SSL_REDIRECT`, `SESSION_COOKIE_SECURE`, `CSRF_COOKIE_SECURE`, `SECURE_HSTS_SECONDS` en prod — c'est le seul mécanisme d'authentification de l'app (voir 1.3).
-5. [ ] (1.3) `game/session.py::abandon()` : réinitialiser `self.owner`/`self.engine` au lieu d'attendre le prochain `start()`.
-6. [ ] (1.4) Protection anti brute-force sur `/admin/` (`django-axes` ou équivalent) + vérifier la force du mot de passe superuser.
-7. [ ] (2.1) Corriger l'inversion Groq/OpenRouter dans `privacy.html` section 4.
-8. [ ] (2.2) Créer une page `/mentions-legales/` (éditeur, directeur de publication, hébergeur — base légale : LCEN art. 1-1, pas art. 6-III qui est obsolète depuis mai 2024).
-9. [ ] (2.2bis) Remplacer la mention vague « selon leurs propres politiques de confidentialité » par le mécanisme de transfert hors UE réellement utilisé par Groq/OpenRouter (CCT, adéquation ou DPF daté), conformément à l'art. 13.1.f du RGPD.
-10. [ ] (2.3) Ajouter une consigne anti-contenu illégal/haineux (CGU) et évaluer un filtre basique sur le chat humain.
+4. [ ] (1.1) Faire planter le démarrage si `DJANGO_SECRET_KEY` absente et `DEBUG=0`.
+5. [ ] (1.2) Activer `SECURE_SSL_REDIRECT`, `SESSION_COOKIE_SECURE`, `CSRF_COOKIE_SECURE`, `SECURE_HSTS_SECONDS` en prod — c'est le seul mécanisme d'authentification de l'app (voir 1.3).
+6. [ ] (1.3) `game/session.py::abandon()` : réinitialiser `self.owner`/`self.engine` au lieu d'attendre le prochain `start()`.
+7. [ ] (1.4) Protection anti brute-force sur `/admin/` (`django-axes` ou équivalent) + vérifier la force du mot de passe superuser.
+8. [ ] (2.1) Corriger l'inversion Groq/OpenRouter dans `privacy.html` section 4.
+9. [ ] (2.2) Créer une page `/mentions-legales/` (éditeur, directeur de publication, hébergeur — base légale : LCEN art. 1-1, pas art. 6-III qui est obsolète depuis mai 2024).
+10. [ ] (2.2bis) Remplacer la mention vague « selon leurs propres politiques de confidentialité » par le mécanisme de transfert hors UE réellement utilisé par Groq/OpenRouter (CCT, adéquation ou DPF daté), conformément à l'art. 13.1.f du RGPD.
+11. [ ] (2.3) Ajouter une consigne anti-contenu illégal/haineux (CGU) et évaluer un filtre basique sur le chat humain.
+12. [ ] (4.0bis) Configurer `LOGGING` et encadrer le thread de jeu d'un `except` qui journalise et informe le joueur — **confirmé par 3 audits sur 4**, fondation du diagnostic de tous les autres correctifs une fois en production.
 
 ### 🟠 Priorité moyenne (sécurité / fonctionnel / coûts)
-11. [ ] (1.8bis) Normaliser les pseudos (Unicode NFKC + ponctuation) avant de vérifier `RESERVED_PSEUDOS` ; refuser les formes `ia_<n>`/`human`.
-12. [ ] (3.1bis) Rétablir le gel nocturne du badge modèle/jetons (régression confirmée) et inverser `test_stats_update_live_at_night_too`.
-13. [ ] (4.9bis) Écrire les 3 tests manquants révélés par les mutants survivants (M06 abandon par un non-propriétaire, M07 trame malformée, M14 vote sans relance).
-14. [ ] (5.7) Plafonner le nombre de prises de parole par IA et par jour, résumer l'historique au lieu de le renvoyer en entier, ajouter `max_tokens`, donner une échéance globale à chaque tour d'IA.
-15. [ ] (5.4) Prévoir un moyen de couper les appels IA à distance sans redéploiement complet.
-16. [ ] (5.5) Logger côté serveur quand `AIHealth.down` passe à `True`.
-17. [ ] (5.2) Processus de sauvegarde/export des données de coût avant expiration de la base Render à 30 jours.
-18. [ ] (5.3) Décider si une limite de fréquence sur `/nouvelle-partie/` est nécessaire (voir aussi 1.3ter, qui en fait une urgence plutôt qu'une option).
-19. [ ] (3.7) Corriger le chevauchement de texte du sélecteur de rôle entre ~1024px et ~1150px de large.
-20. [ ] (3.10) Corriger le contraste de `text-blood-light` sur fond noir (4.35:1 mesuré, 4.5:1 requis par WCAG AA).
-21. [ ] (3.13) Trancher et corriger la contradiction rôle/personnalité sur la révélation du rôle (Loup+stratège/manipulateur, Sorcière+personnalités impulsives).
-22. [ ] (3.16) Tolérer les réponses IA encadrées de balises markdown avant de les rejeter comme invalides.
-23. [ ] (3.5) Documenter la mise en veille du plan gratuit Render (efface la partie en cours) pour les testeurs/joueurs externes.
+13. [ ] (1.8bis) Normaliser les pseudos (Unicode NFKC + ponctuation) avant de vérifier `RESERVED_PSEUDOS` ; refuser les formes `ia_<n>`/`human`. **Confirmé par 3 audits sur 4.**
+14. [ ] (3.1bis) Rétablir le gel nocturne du badge modèle/jetons (régression confirmée) et inverser `test_stats_update_live_at_night_too`.
+15. [ ] (3.1ter) Ne plus transmettre le salon des loups complet de jour (seulement « ton allié est X ») ; ajouter un filtre serveur sur le vocabulaire de nuit dans un message public. **Confirmé par 2 audits**, avec précédent réel déjà survenu (commit `4fafff0`).
+16. [ ] (4.9bis) Écrire les 3 tests manquants révélés par les mutants survivants (M06 abandon par un non-propriétaire, M07 trame malformée, M14 vote sans relance).
+17. [ ] (5.7) Plafonner le nombre de prises de parole par IA et par jour, résumer l'historique au lieu de le renvoyer en entier, ajouter `max_tokens`, donner une échéance globale à chaque tour d'IA.
+18. [ ] (5.4) Prévoir un moyen de couper les appels IA à distance sans redéploiement complet.
+19. [ ] (5.5) Logger côté serveur quand `AIHealth.down` passe à `True`.
+20. [ ] (5.2) Processus de sauvegarde/export des données de coût avant expiration de la base Render à 30 jours.
+21. [ ] (5.3) Décider si une limite de fréquence sur `/nouvelle-partie/` est nécessaire (voir aussi 1.3ter, qui en fait une urgence plutôt qu'une option).
+22. [ ] (3.7) Corriger le chevauchement de texte du sélecteur de rôle entre ~1024px et ~1150px de large.
+23. [ ] (3.10) Corriger le contraste de `text-blood-light` sur fond noir (4.35:1 mesuré, 4.5:1 requis par WCAG AA).
+24. [ ] (3.13) Trancher et corriger la contradiction rôle/personnalité sur la révélation du rôle (Loup+stratège/manipulateur, Sorcière+personnalités impulsives).
+25. [ ] (3.16) Tolérer les réponses IA encadrées de balises markdown avant de les rejeter comme invalides.
+26. [ ] (3.5) Documenter la mise en veille du plan gratuit Render (efface la partie en cours) pour les testeurs/joueurs externes.
 
 ### 🟡 Priorité basse (qualité, à faire quand il y a du temps)
-24. [ ] (1.3quater) Valider le type des trames WebSocket reçues avant traitement (évite un plantage du consumer sur une trame malformée).
-25. [ ] (1.5) Ajouter un hook pre-commit anti-secret (`detect-secrets`/`gitleaks`).
-26. [ ] (3.3) Renforcer `PROMPT_GENERAL_TEMPLATE` contre la ventriloquie de prompt (citer/imiter un autre joueur) et logger pour mesurer la fréquence réelle.
-27. [ ] (3.6) Exposer un endpoint de santé plus riche (ex: `/healthz/`) vérifiant que le moteur de jeu répond, pas juste Django.
-28. [ ] (3.8) Revoir la troncature des pseudos longs dans la liste des joueurs sur mobile.
-29. [ ] (3.14) Rendre conditionnelle la mention de l'allié loup dans `ROLE_FRAGMENTS[Role.LOUP]` pour le cas du dernier survivant.
-30. [ ] (3.15) Remplacer la syntaxe Python brute de `legal_action_types` par une phrase en français naturel.
-31. [ ] (4.1-4.4) CI minimale (lint + tests), `LICENSE`, verrouillage des dépendances, Dependabot/Renovate — note : `pytest` seul ne couvre que 51 % du code (`game/`/`monitoring/` à 0 %, voir `pytest.ini`), un lanceur unique est à prévoir avec la CI.
-32. [ ] (4.5) Ajouter des pages `404.html`/`500.html` personnalisées reprenant la charte graphique.
-33. [ ] (3.12) Ajouter les 3 tests de trous de couverture réels : abandon par un non-propriétaire, pseudo = id interne, message IA sans limite de taille.
-34. [ ] (3.12) Ajouter les tests de concurrence réelle sur `game/session.py` (course start/idle timer, fuite de threads).
-35. [ ] (3.11, optionnel) Tester un parcours 100% clavier et sur d'autres navigateurs (Firefox, WebKit).
-36. [ ] (Annexe A) Intégrer bandit/semgrep/axe-core (et une campagne de mutation packagée type `mutmut`) dans la CI une fois celle-ci créée.
-37. [ ] (4.10) Lier `FEMININE_NAMES` à `PRENOMS` ou ajouter un test qui boucle sur tous les prénoms.
-38. [ ] (4.11) Écrire un `pyproject.toml` ruff adapté avant d'activer le lint en CI.
-39. [ ] (4.12) Supprimer `RoundCostTracker.report()` (et son test) ou le brancher à un usage réel.
-40. [ ] (4.13) Retirer `django.contrib.messages` ou l'utiliser réellement.
-41. [ ] (4.16) Documenter `DJANGO_SUPERUSER_EMAIL` dans `.env.example`/README, et réutiliser un `requests.Session()` partagé au lieu d'en recréer un par partie.
+27. [ ] (1.3quater) Valider le type des trames WebSocket reçues avant traitement — **confirmé par 3 audits sur 4** (évite un plantage du consumer sur une trame malformée).
+28. [ ] (1.5) Ajouter un hook pre-commit anti-secret (`detect-secrets`/`gitleaks`).
+29. [ ] (3.1quater) Mélanger `PRENOMS` et `PERSONNALITES` séparément dans `engine/roster.py` (aujourd'hui chaque prénom a toujours la même personnalité, vérifié sur 200 parties) ; corriger le test qui ne détecte pas ce défaut.
+30. [ ] (3.3) Renforcer `PROMPT_GENERAL_TEMPLATE` contre la ventriloquie de prompt (citer/imiter un autre joueur) et logger pour mesurer la fréquence réelle.
+31. [ ] (3.6) Exposer un endpoint de santé plus riche (ex: `/healthz/`) vérifiant que le moteur de jeu répond, pas juste Django.
+32. [ ] (3.8) Revoir la troncature des pseudos longs dans la liste des joueurs sur mobile.
+33. [ ] (3.14) Rendre conditionnelle la mention de l'allié loup dans `ROLE_FRAGMENTS[Role.LOUP]` pour le cas du dernier survivant.
+34. [ ] (3.15) Remplacer la syntaxe Python brute de `legal_action_types` par une phrase en français naturel.
+35. [ ] (4.1-4.4) CI minimale (lint + tests), `LICENSE`, verrouillage des dépendances, Dependabot/Renovate — note : `pytest` seul ne couvre que 51 % du code (`game/`/`monitoring/` à 0 %, voir `pytest.ini`), un lanceur unique est à prévoir avec la CI.
+36. [ ] (4.5) Ajouter des pages `404.html`/`500.html` personnalisées reprenant la charte graphique.
+37. [ ] (3.12) Ajouter les 3 tests de trous de couverture réels : abandon par un non-propriétaire, pseudo = id interne, message IA sans limite de taille.
+38. [ ] (3.12) Ajouter les tests de concurrence réelle sur `game/session.py` (course start/idle timer, fuite de threads).
+39. [ ] (3.11, optionnel) Tester un parcours 100% clavier et sur d'autres navigateurs (Firefox, WebKit).
+40. [ ] (Annexe A) Intégrer bandit/semgrep/axe-core (et une campagne de mutation packagée type `mutmut`) dans la CI une fois celle-ci créée.
+41. [ ] (4.10) Lier `FEMININE_NAMES` à `PRENOMS` ou ajouter un test qui boucle sur tous les prénoms.
+42. [ ] (4.11) Écrire un `pyproject.toml` ruff adapté avant d'activer le lint en CI.
+43. [ ] (4.12) Supprimer `RoundCostTracker.report()` (et son test) ou le brancher à un usage réel.
+44. [ ] (4.13) Retirer `django.contrib.messages` ou l'utiliser réellement.
+45. [ ] (4.16) Documenter `DJANGO_SUPERUSER_EMAIL` dans `.env.example`/README, et réutiliser un `requests.Session()` partagé au lieu d'en recréer un par partie.
 
 ### 🔵 Pas urgent, à garder en tête pour l'évolution du projet
-42. [ ] (4.14) Plafonner la taille des logs de chat avant que le polling de diffusion ne devienne coûteux.
-43. [ ] (4.15) Si plusieurs parties simultanées sont un jour envisagées : budgéter une réécriture du modèle de concurrence de `game/session.py`, pas une simple extension (note : 1.3bis/1.3ter montrent que cette réécriture n'est plus seulement une question de passage à l'échelle, mais aussi de sécurité — un registre de parties isolées par identifiant réglerait les deux en même temps).
+46. [ ] (4.14) Plafonner la taille des logs de chat avant que le polling de diffusion ne devienne coûteux.
+47. [ ] (4.15) Si plusieurs parties simultanées sont un jour envisagées : budgéter une réécriture du modèle de concurrence de `game/session.py`, pas une simple extension (note : 1.3bis/1.3ter montrent que cette réécriture n'est plus seulement une question de passage à l'échelle, mais aussi de sécurité — un registre de parties isolées par identifiant réglerait les deux en même temps).
 
 ---
 
@@ -1966,32 +2229,55 @@ concret (résultats intégrés aux sections correspondantes ci-dessus).
 - **`/security-review`** : utile en continu une fois les corrections de cet audit commitées (s'applique à un diff, pas à tout le dépôt).
 - **`/run`** : pour lancer l'app sans redécouvrir la recette à la main la prochaine fois.
 
-### A.4 Vérification croisée avec l'audit indépendant d'un·e collègue
+### A.4 Vérification croisée avec les audits indépendants de trois collègues
 
-Le 8 décembre 2026, ce document a été comparé à un second audit mené en
-parallèle sur le même dépôt (`audit/RAPPORT_AUDIT.md`, 12 scripts de
-preuve dans `audit/preuves/`). **Chaque constat retenu de ce rapport a été
-vérifié personnellement dans le code avant intégration** — jamais repris
-tel quel sans contrôle :
-- SEC-01 (groupe WebSocket global, `game/consumers.py`/`session.py`) et
-  SEC-02 (minuteur d'abandon jamais armé sans connexion) confirmés par
-  lecture directe du code → intégrés en **1.3bis** et **1.3ter** (devenus
-  les deux points les plus critiques de ce document).
-- SEC-04 (contournement des pseudos réservés par `casefold()` sans
-  normalisation Unicode) confirmé en relisant `game/views.py` → intégré en
-  **1.8bis**.
-- SEC-06 (plantage du consumer sur trame malformée) → intégré en
-  **1.3quater**.
-- FON-02 (régression de fuite d'information) confirmée au commit près par
-  `git show` sur les deux commits cités (`b855ca9`, `a14db81`) → intégré en
-  **3.1bis**.
+Le 8 décembre 2026, ce document a été comparé à **trois** audits
+indépendants menés en parallèle sur le même dépôt par d'autres membres du
+groupe (projet collectif : Alexandre Crestien, Edilene da Silva, Flora
+Delacroix, Hazel Cunuder) :
+- `audit_Hazel/RAPPORT_AUDIT.md` (12 scripts de preuve dans `audit_Hazel/preuves/`) ;
+- `audit_flora/RAPPORT_AUDIT.md` (preuves dans `audit_flora/preuves/`, dont des captures d'écran réelles dans deux vrais navigateurs) ;
+- `audit_edilene/RAPPORT_AUDIT.md` (7 scripts de preuve dans `audit_edilene/preuves/`, rapport rédigé en lettre au client).
+
+**Chaque constat retenu de ces trois rapports a été vérifié personnellement
+dans le code avant intégration** — jamais repris tel quel sans contrôle.
+
+**Convergence la plus forte : les deux failles critiques SEC-01/SEC-02
+(1.3bis/1.3ter) sont trouvées indépendamment par les 4 audits sur 4** —
+le signal le plus fort de tout cet exercice de vérification croisée.
+Flora les démontre en plus avec de vraies captures d'écran dans deux
+navigateurs séparés (voir 1.3bis), au-delà des scripts.
+
+**Autres constats intégrés après vérification personnelle :**
+- Contournement des pseudos réservés (`casefold()` sans normalisation
+  Unicode), trouvé par Hazel **et** Edilene indépendamment → **1.8bis**.
+- Plantage du consumer sur trame malformée, trouvé par Hazel **et**
+  Flora **et** Edilene (3 sur 4) → **1.3quater**.
+- Débat de jour sans plafond pouvant épuiser le quota à lui seul sans
+  malveillance, trouvé par Flora (classé critique) et Edilene (classé
+  majeur) → **5.7bis**, retenu au niveau critique après vérification
+  personnelle du code et arbitrage entre les deux jugements de gravité.
+- Régression de fuite d'information (badge nocturne), confirmée au
+  commit près par `git show` → **3.1bis**.
+- Salon des loups transmis de jour sans filtre serveur, défendu
+  seulement par une consigne de prompt — trouvé par Hazel **et** Edilene,
+  avec preuve d'un incident réel déjà survenu (commit `4fafff0`) →
+  **3.1ter**.
+- Personnalité toujours associée au même prénom dans toutes les
+  parties (bug de mélange dans `engine/roster.py`), trouvé par Edilene,
+  **vérifié personnellement par simulation de 200 parties** → **3.1quater**.
+- Absence de journalisation, trouvée indépendamment par **trois audits
+  sur quatre** (Hazel, Flora, Edilene) — la convergence la plus forte
+  après les failles critiques → **4.0bis**.
 - Mesures de coût en jetons (`tiktoken`) et tests de mutation (`p12`),
-  techniques que je n'avais pas utilisées moi-même → intégrés en **5.7**
-  et **4.9bis**.
+  techniques que je n'avais pas utilisées moi-même → **5.7** et **4.9bis**.
 
-Apports originaux de ce document que l'audit du collègue n'a pas couverts
-(explicitement signalé en non testé dans sa section 6) : red-teaming réel
-de l'injection de prompt avec de vrais appels API (1.13, PoC 4), PoC de
-forgerie de cookie avec prise de contrôle réelle d'une partie (1.13, PoC
-1), tests visuels/accessibilité par capture d'écran réelle (3.7, 3.10),
-mise à jour du droit en vigueur (LCEN art. 1-1, RGPD art. 13.1.f).
+**Apports originaux de ce document que les trois audits de collègues
+n'ont pas couverts** (explicitement signalé comme non testé dans leurs
+limites respectives — Hazel §6, Flora §6, Edilene §10) : red-teaming réel
+de l'injection de prompt avec de vrais appels API (1.13, PoC 4 — répond
+précisément à une question que les trois rapports laissaient ouverte
+faute de clé API, voir note dans PoC 4), PoC de forgerie de cookie avec
+prise de contrôle réelle d'une partie (1.13, PoC 1), tests
+visuels/accessibilité par capture d'écran réelle (3.7, 3.10), mise à jour
+du droit en vigueur (LCEN art. 1-1, RGPD art. 13.1.f).

@@ -15,7 +15,9 @@ de rôle.
 from __future__ import annotations
 
 import html
+import logging
 import re
+import unicodedata
 
 from agents.client import OpenRouterClient, OpenRouterError
 from agents.moderation import is_blocked
@@ -23,7 +25,52 @@ from agents.prompts import assemble_system_prompt
 from agents.schema import ResponseParseError, parse_response
 from engine.models import Role
 
+logger = logging.getLogger(__name__)
+
 NARRATEUR_LABEL = "Narrateur"
+
+# FON-02 : vocabulaire qui, dans un message PUBLIC d'un loup, trahit le salon des
+# loups ou la concertation de la nuit. Comparé au texte en minuscules et sans accents.
+_NIGHT = r"(cette nuit|la nuit derniere|hier soir)"
+_WE = r"(nous avons|on a|et moi avons)"
+_NIGHT_VERBS = r"(choisi|designe|tue|cible|vise|attaque)"
+_WOLF_SECRET_PATTERNS = [
+    re.compile(p) for p in (
+        r"\bantre\b",
+        r"\bsalon (des loups|prive|secret)\b",
+        r"\b(mon|ma|notre) (allie|alliee|complice|acolyte)\b",
+        r"\b(notre|nos) (victime|victimes|proie|proies)\b",
+        rf"\b{_WE} (devore|mange)\b",
+        # Verbes ambigus (« on a choisi de voter… ») : suspects seulement avec la nuit,
+        # dans la même phrase.
+        rf"\b{_NIGHT}\b[^.!?]{{0,60}}\b{_WE} {_NIGHT_VERBS}\b",
+        rf"\b{_WE} {_NIGHT_VERBS}\b[^.!?]{{0,60}}\b{_NIGHT}\b",
+        # Révélation du binôme : se dévoiler seul reste un choix de jeu (FON-09),
+        # dévoiler aussi son allié est la fuite classique d'une IA.
+        r"\b(nous sommes|on est|nous etions|on etait) (les |des |tous les deux )?loups?\b",
+        r"\bet moi,? (sommes|on est|etions|on etait) (les |des )?loups?\b",
+        r"\b(est|sont|etait|etaient) (un |une |des )?loups? comme moi\b",
+    )
+]
+WOLF_LEAK_RETRY_INSTRUCTION = (
+    "Ton message précédent n'a pas été publié : il révélait des secrets des loups "
+    "(antre, concertation ou cible de la nuit, allié). Réécris-le sans en parler, "
+    "comme un simple villageois."
+)
+DAY_PHASES = {"jour_debat", "jour_vote"}
+
+
+def _normalize(text: str) -> str:
+    decomposed = unicodedata.normalize("NFKD", text.lower())
+    return " ".join("".join(c for c in decomposed if not unicodedata.combining(c)).split())
+
+
+def leaks_wolf_secret(message: str | None) -> bool:
+    """Le message public d'un loup trahit-il le salon ou la nuit des loups ? (FON-02)"""
+    if not message:
+        return False
+    text = _normalize(message)
+    return any(p.search(text) for p in _WOLF_SECRET_PATTERNS)
 
 # Description en français de chaque type d'action, à côté de la valeur exacte
 # attendue dans "type" : le prompt recevait sinon une liste Python brute
@@ -134,15 +181,24 @@ class AIActionProvider:
             return []
         lookup = {p["id"]: p["pseudo"] for p in (context.get("dead_players") or [])}
         lookup.update({p["id"]: p["pseudo"] for p in (context.get("alive_players") or [])})
+        dead_ids = {p["id"] for p in (context.get("dead_players") or [])}
         labels = {
             "witch_heal": "tu as sauvé {} avec ta potion de soin",
             "witch_poison": "tu as empoisonné {}",
+            # FON-02 : le jour, le loup ne reçoit plus le salon des loups, seulement ce résumé.
+            "night_kill_target": "les loups ont désigné {} comme victime",
         }
-        done = "; ".join(
-            f"nuit {a['cycle']} : " + labels.get(a["type"], a["type"] + " sur {}").format(self._pseudo(a["target"], lookup))
-            for a in actions
-        )
-        return [f"Tes actions secrètes des nuits passées (toi seul les connais) : {done}."]
+
+        def describe(a: dict) -> str:
+            text = labels.get(a["type"], a["type"] + " sur {}").format(self._pseudo(a["target"], lookup))
+            if a["type"] == "night_kill_target":
+                text += " (mort)" if a["target"] in dead_ids else " (a survécu)"
+            return f"nuit {a['cycle']} : {text}"
+
+        done = "; ".join(describe(a) for a in actions)
+        who = ("seuls les loups les connaissent" if context.get("self_role") == Role.LOUP.value
+               else "toi seul les connais")
+        return [f"Tes actions secrètes des nuits passées ({who}) : {done}."]
 
     def _wolf_target_lines(self, context: dict, pseudo_lookup: dict[str, str]) -> list[str]:
         """Réservé à la sorcière : qui les loups ont désigné cette nuit."""
@@ -226,6 +282,14 @@ class AIActionProvider:
         return public + expected + wolf_warning
 
     @staticmethod
+    def _is_public_wolf_leak(response: dict, context: dict) -> bool:
+        return (
+            context.get("self_role") == Role.LOUP.value
+            and context.get("phase") in DAY_PHASES
+            and leaks_wolf_secret(response.get("message"))
+        )
+
+    @staticmethod
     def _spoke_today(context: dict) -> bool:
         """Un joueur a-t-il parlé depuis le dernier lever du jour ?"""
         log = context.get("main_room_log") or []
@@ -295,6 +359,18 @@ class AIActionProvider:
             system_prompt = self._system_prompts[player_id]
             user_content = self._build_user_content(player_id, context)
             response = parse_response(self._client.complete(system_prompt, user_content))
+            if self._is_public_wolf_leak(response, context):
+                # FON-02 : garde-fou côté serveur, en plus de la consigne. On
+                # redemande une fois ; si la fuite persiste, le message n'est pas
+                # publié, mais l'action (le vote) reste valable.
+                logger.warning("Message public du loup IA %s refusé : il révélait le salon des loups",
+                               self._player_names.get(player_id, player_id))
+                retry = user_content + "\n" + WOLF_LEAK_RETRY_INSTRUCTION
+                response = parse_response(self._client.complete(system_prompt, retry))
+                if self._is_public_wolf_leak(response, context):
+                    logger.warning("Message public du loup IA %s de nouveau refusé : tour sans message",
+                                   self._player_names.get(player_id, player_id))
+                    response = {**response, "message": None}
             return self._replace_ids_in_message(response, context)
         except (OpenRouterError, ResponseParseError):
             # Les deux échecs attendus : l'API n'a rien rendu d'exploitable,

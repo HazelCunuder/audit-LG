@@ -20,7 +20,48 @@ Ce document complète [`RAPPORT_AUDIT.md`](RAPPORT_AUDIT.md) et [`REPARTITION_TA
 
 Les commits sont listés du plus récent au plus ancien. Chaque entrée reprend le message de commit, puis le détail.
 
-### `fix(PERF-01): borner la durée d'un tour d'IA`
+### `fix(FON-02): keep the wolves' den out of AI day prompts and filter wolf leaks`
+
+**Problème.** Le jour, un loup IA recevait tout le salon des loups dans son contexte, y compris pendant le débat public et le vote. Seule une phrase de consigne lui demandait de ne pas en parler, et son message était publié tel quel. Le cas s'était déjà produit (commit `4fafff0`, qui a ajouté ce rappel) : un message comme « Cette nuit dans l'antre, Benji et moi avons choisi notre victime » démasquait les loups et ruinait la partie.
+
+**Changements.**
+
+| Zone | Fichiers | Changement |
+|---|---|---|
+| Contexte | `engine/context.py` | Le salon des loups n'est transmis à un loup que pendant la nuit des loups, où il sert à se concerter. Le jour et pendant la phase de la sorcière, il ne l'est plus. |
+| Résumé des nuits | `engine/engine.py`, `agents/provider.py` | Chaque nuit, la cible désignée est enregistrée pour chaque loup vivant, au même format que les potions de la sorcière (`my_night_actions`, FON-08 : `{cycle, type, target}`). Le jour, le prompt du loup affiche « nuit 1 : les loups ont désigné Sarah comme victime (mort) », sous l'intitulé « seuls les loups les connaissent ». Le loup garde ainsi les faits utiles à sa stratégie, sans le texte brut de la concertation. |
+| Filtre de sortie | `agents/provider.py` | Le jour, le message public d'un loup IA est vérifié : vocabulaire de l'antre ou du salon, « notre victime », « mon allié », « on a dévoré », verbes comme « choisi » et « désigné » associés à « cette nuit » dans la même phrase, et révélation du binôme (« Benji et moi sommes loups », « nous sommes les loups », « il est loup comme moi »). Comparaison sans accents ni majuscules. En cas de fuite, l'IA est relancée **une fois** avec une consigne de reformulation ; si la fuite persiste, le message n'est pas publié, mais l'action (le vote) reste valable. Chaque refus est journalisé avec le nom de l'IA, sans le contenu du message. L'humain n'est pas filtré : se dévoiler est son choix de jeu. |
+
+**Faux positifs évités.** Les phrases ordinaires du débat ne sont pas filtrées : « Hier, on a éliminé Sarah au vote », « On a choisi de voter contre Benji », « Benji et moi avons choisi de voter contre Ines », « La victime de cette nuit est Ines », « Nos cibles pour le vote », « Nous sommes tous du même village », « On est loin d'avoir trouvé les loups », « contre les loups comme moi je le pense ». Les verbes ambigus ne comptent que s'ils sont associés à la nuit. Se dévoiler seul (« Je suis loup ») et accuser son allié restent possibles : ce sont des choix de jeu, pas des fuites.
+
+**Tests.**
+- 305 tests `pytest` et 108 tests Django, tous verts.
+- Nouveaux tests :
+  - salon des loups présent seulement pendant la nuit des loups ;
+  - cible de la nuit enregistrée pour chaque loup vivant, et pour personne d'autre ;
+  - résumé présent et salon absent dans le prompt de jour ;
+  - fuites détectées et faux positifs évités ;
+  - nouvel essai unique avec la consigne de reformulation ;
+  - message retiré et vote conservé après deux fuites ;
+  - pas de filtre la nuit dans l'antre, ni pour un villageois.
+- Les nouveaux tests échouent sur le code précédent.
+- Vérification réelle avec un appel : de jour, un loup IA joue normalement avec le seul résumé, sans fuite.
+
+**Mesures** (`agents_sorties_non_controlees.py`) :
+
+| Constat de l'audit | Avant | Après |
+|---|---|---|
+| Le contexte d'un loup IA contient le salon des loups pendant le débat public | `[FAILLE CONFIRMÉE]` | `[non reproduit]` |
+| Un message qui trahit l'antre est publié tel quel dans le salon public | `[FAILLE CONFIRMÉE]` | `[non reproduit]` |
+
+**Limites connues.**
+- Le filtre repose sur une liste de tournures : une fuite formulée autrement (« Benji partage mon secret ») passerait. Le retrait du salon des loups du contexte de jour reste la protection principale, puisque l'IA n'a plus le texte de la concertation sous les yeux.
+- Un loup IA peut toujours accuser son allié ou se dévoiler lui-même : ce sont des choix de jeu, pas des fuites (règles de révélation : FON-09).
+- La relance après une fuite est un nouvel appel, avec sa propre échéance de 20 s (PERF-01) : un tour concerné peut donc durer jusqu'à 40 s. Le cas est rare, et le coût reste borné par le budget de la partie (COUT-01).
+
+---
+
+### `fix(PERF-01): limit duration of IA turns`
 
 **Problème.** Rien ne bornait la durée d'un tour d'IA. Le client essayait chaque modèle avec 15 s de délai réseau, pouvait attendre jusqu'à 60 s sur un quota par minute, refaisait un passage complet, puis recommençait chez le fournisseur de secours. En cas de panne, un tour durait jusqu'à 210 s, et une phase de vote (5 IA × 2 tentatives) jusqu'à 35 minutes, avec pour seul retour « X réfléchit… ». L'humain, lui, était limité à 75 s.
 
@@ -63,7 +104,7 @@ Les commits sont listés du plus récent au plus ancien. Chaque entrée reprend 
 
 ---
 
-### `fix(COUT-02): borner la taille des réponses des IA`
+### `fix(COUT-02): limit size of IA answers`
 
 **Problème.** Les réponses des IA n'avaient aucune limite :
 - **Taille des messages** : un message d'IA de n'importe quelle longueur était accepté (10 000 caractères dans la preuve de l'audit), affiché tel quel, puis renvoyé dans le prompt de toutes les IA pendant le reste de la partie. Le message de l'humain, lui, était déjà limité à 500 caractères.
@@ -112,7 +153,7 @@ Toutes les réponses mesurées après correction sont du JSON valide, sans coupu
 
 ---
 
-### `fix(COUT-01): plafonner le débat et budgéter les jetons par partie`
+### `fix(COUT-01): add two rounds limit for debate and a token budget by game`
 
 **Problème.** Le débat de jour ne s'arrêtait qu'à la fin des 180 s, ou si tous les joueurs passaient leur tour. Dès que l'humain était éliminé, plus rien ne ralentissait la boucle : les IA se répondaient à la vitesse du fournisseur. Un seul débat coûtait environ 300 appels et 1,5 million de jetons, de quoi épuiser le quota gratuit partagé par tous les joueurs.
 

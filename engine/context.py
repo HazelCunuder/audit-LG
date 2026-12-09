@@ -10,7 +10,7 @@ document de design).
 
 from __future__ import annotations
 
-from engine.models import GameState, Player, Role
+from engine.models import GameState, Phase, Player, Role
 
 
 def build_context(
@@ -40,8 +40,11 @@ def build_context(
             for p in state.players.values() if not p.alive
         ],
         "main_room_log": state.main_room_log,
-        # Seuls les loups voient leur salon privé.
-        "wolf_room_log": state.wolf_room_log if is_wolf else None,
+        # Seuls les loups voient leur salon privé, et seulement la nuit où ils s'y
+        # concertent (FON-02). Le jour, un loup IA n'avait qu'une consigne pour ne
+        # pas le recopier dans le débat public ; il ne reçoit plus qu'un résumé
+        # factuel de ses nuits (my_night_actions : les cibles désignées).
+        "wolf_room_log": state.wolf_room_log if is_wolf and state.phase == Phase.NUIT_LOUPS else None,
         "legal_action_types": legal_action_types,
         # Ses propres actions de nuit secrètes (potions) : sans elles, une
         # sorcière qui avait sauvé quelqu'un lisait « Personne n'est mort »

@@ -2,7 +2,7 @@
 
 Le texte ci-dessous est le texte français approuvé issu de
 docs/prise-de-decision.docx (section "Prompts"), transcrit mot pour mot,
-sauf trois écarts décidés après l'audit du 2026-11-06 :
+sauf les cinq écarts suivants, décidés après l'audit du 2026-11-06 :
 - l'humain n'est plus présenté comme un adversaire (il peut être l'allié
   d'un loup IA) ;
 - la sorcière ne peut plus s'empoisonner elle-même ;

@@ -21,6 +21,8 @@ def setup(**env):
         "PHASE_PAUSE_S": "0",
         "HUMAN_TIMEOUT_S": "30",
         "DEBATE_DURATION_S": "5",
+        # Clé jetable : depuis SEC-03, Django refuse de démarrer sans clé hors DEBUG.
+        "DJANGO_SECRET_KEY": os.environ.get("DJANGO_SECRET_KEY", "cle-des-scripts-de-preuve"),
     }
     defaults.update({k: str(v) for k, v in env.items()})
     for key, value in defaults.items():

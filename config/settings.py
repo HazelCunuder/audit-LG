@@ -7,15 +7,23 @@ import os
 from pathlib import Path
 
 import dj_database_url
+from django.core.exceptions import ImproperlyConfigured
 from dotenv import load_dotenv
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 load_dotenv(BASE_DIR / ".env")
 
 DEBUG = os.environ.get("DJANGO_DEBUG", "0") == "1"
-SECRET_KEY = os.environ.get("DJANGO_SECRET_KEY") or (
-    "dev-insecure-key" if DEBUG else "change-me-" + "x" * 40
-)
+# Hors DEBUG, la clé est obligatoire : une valeur par défaut écrite dans le dépôt
+# serait publique et permettrait de fabriquer des cookies de session (SEC-03).
+SECRET_KEY = os.environ.get("DJANGO_SECRET_KEY", "")
+if not SECRET_KEY:
+    if not DEBUG:
+        raise ImproperlyConfigured(
+            "DJANGO_SECRET_KEY est obligatoire hors DEBUG. En local, définir DJANGO_DEBUG=1 "
+            "ou une clé dans .env ; sur Render, elle est générée par render.yaml."
+        )
+    SECRET_KEY = "dev-insecure-key"
 
 ALLOWED_HOSTS = ["localhost", "127.0.0.1", "[::1]", "testserver"]
 if os.environ.get("RENDER_EXTERNAL_HOSTNAME"):

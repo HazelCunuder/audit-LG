@@ -39,7 +39,12 @@ def test_messages_that_betray_the_wolves_are_detected(message):
     "La victime de cette nuit est Ines.",
     "Je rentre dans le vif du sujet : qui ment ?",
     "Nos cibles pour le vote : Benji ou Sarah.",
-    "Je suis loup.",  # se dévoiler soi-même : choix de jeu (FON-09)
+    "Je suis loup.",  # annoncer son propre rôle, même vrai, est un bluff permis (FON-09)
+    "Oui, c'est moi le loup-garou, votez donc pour moi !",
+    "Je ne suis pas un loup, je vous le jure.",
+    "Si je suis loup, pourquoi aurais-je défendu Sarah ?",  # raisonnement par l'absurde
+    "Je suis sûr que Paul est un loup.",
+    "Je suis louche, d'accord, mais pas coupable.",
     "Je pense que Benji est un loup.",  # accuser, même son allié : choix de jeu
     "Nous sommes tous du même village, calmons-nous.",
     "On est loin d'avoir trouvé les loups.",

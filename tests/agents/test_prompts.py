@@ -1,3 +1,5 @@
+import pytest
+
 from agents.prompts import (
     PERSONALITY_FRAGMENTS,
     PROMPT_GENERAL_TEMPLATE,
@@ -46,9 +48,10 @@ def test_impulsive_personalities_never_reveal_their_role():
         assert "tu ne révèles jamais ton rôle" in fragment, slug
 
 
-def test_calculated_reveals_remain_possible_for_strategic_personalities():
-    for slug in ("stratege", "manipulateur"):
-        assert "tu peux révéler ton rôle réel" in PERSONALITY_FRAGMENTS[slug], slug
+def test_strategic_personalities_bluff_about_roles():
+    # FON-09 : elles ne « révèlent » pas leur rôle, elles bluffent (vrai ou faux).
+    assert "Le bluff sur ton rôle, vrai ou faux" in PERSONALITY_FRAGMENTS["stratege"]
+    assert "Annoncer un rôle, vrai ou faux" in PERSONALITY_FRAGMENTS["manipulateur"]
 
 
 def test_personality_never_replaces_actual_play():
@@ -126,3 +129,37 @@ def test_general_prompt_states_the_message_length_limit():
     # COUT-02 : la consigne évite que la troncature à 500 caractères coupe une phrase.
     from agents.prompts import PROMPT_GENERAL_TEMPLATE
     assert "500 caractères au plus" in PROMPT_GENERAL_TEMPLATE
+
+
+# --- FON-09 : une seule règle sur le rôle, sans contradiction ----------------
+
+_IMPULSIVE = ("mauvais_joueur", "impatient", "paranoiaque")
+_CALCULATING = ("stratege", "manipulateur")
+_RULE = ("Ne révèle jamais ton rôle réel par aveu, maladresse ou pression. "
+         "Annoncer un rôle, le tien ou un autre, est un bluff invérifiable : "
+         "permis, même vrai, si c'est un coup calculé pour ton camp.")
+
+
+def test_general_block_separates_confession_from_bluff():
+    assert _RULE in PROMPT_GENERAL_TEMPLATE
+
+
+def test_roles_carry_no_reveal_rule_of_their_own():
+    # La règle est dans le bloc général : un rôle qui donne sa propre permission ou sa
+    # propre interdiction contredirait certaines personnalités (FON-09).
+    for role, fragment in ROLE_FRAGMENTS.items():
+        assert "révél" not in fragment and "révèle" not in fragment, role
+        assert "sauf si" not in fragment, role
+
+
+@pytest.mark.parametrize("role", list(Role))
+@pytest.mark.parametrize("slug", _IMPULSIVE + _CALCULATING)
+def test_every_combination_gets_the_same_rule_without_contradiction(role, slug):
+    prompt = assemble_system_prompt("Ines", role, slug)
+    assert prompt.count(_RULE) == 1
+    # Plus aucune permission de « révéler » : seulement le bluff, permis à tous.
+    assert "peux révéler" not in prompt
+    assert "ne révèle jamais que tu es loup" not in prompt
+    if slug in _IMPULSIVE:
+        # Pas d'aveu sous le coup de l'émotion : cohérent avec la règle générale.
+        assert "tu ne révèles jamais ton rôle réel" in prompt

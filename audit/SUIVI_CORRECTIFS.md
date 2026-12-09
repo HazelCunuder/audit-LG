@@ -13,12 +13,57 @@ Ce document complète [`RAPPORT_AUDIT.md`](RAPPORT_AUDIT.md) et [`REPARTITION_TA
 |---|---|---|---|---|---|---|---|---|
 | COUT-06 | P2 | 🟣 Majeure | Coûts | Aucun budget global : le budget de jetons de COUT-01 est **par partie**. Il empêche une partie de déraper, mais pas un grand nombre de parties normales d'épuiser le quota quotidien partagé (≈ 1 000 requêtes par jour et par modèle Groq, 50 par jour pour le compte OpenRouter gratuit). La limitation par IP (SEC-02) et le coupe-circuit (COUT-04) réduisent ce risque sans fixer de plafond de dépense. | Budget quotidien global, calculé à partir des jetons déjà enregistrés en base par le suivi des coûts (`monitoring`, table `RoundCost`, parties du jour). Au-delà : plus de nouvelle partie avec de vraies IA, message clair sur la page d'accueil, avertissement dans les journaux. Réglable par une variable d'environnement, comme `AI_TOKEN_BUDGET`. | Aucun : SEC-02 et COUT-04 réduisent le risque sans le couvrir | 1 h | Revue de COUT-01 (9 déc. 2026) |
 | FON-11 | P2 | 🔵 Mineure | Fonctionnel (prompts, cohérence du jeu) | Les IA savent qui est l'humain et le disent en jeu. Observé en réel le 9 déc. 2026 : « Camille, tu es le seul humain : as-tu une piste stratégique à partager ? ». Ce n'est pas une fuite (le joueur sait qu'il joue contre des IA), mais c'est incohérent : en jeu, tous les joueurs sont des villageois du même village, et l'humain se retrouve désigné et mis en avant. Deux causes : le prompt système annonce « un joueur humain et d'autres agents IA » (`agents/prompts.py`, `PROMPT_GENERAL_TEMPLATE`), et l'identifiant interne `human` apparaît dans chaque prompt (« Joueurs vivants : human (Camille), ia_1 (Ines)… »). | 1. Consigne : ne jamais parler de la nature des joueurs (humain ou IA) ni s'en servir comme argument ; tous les joueurs sont des villageois. La consigne AI Act (reconnaître être une IA si on le demande sincèrement) reste inchangée. 2. Ne plus montrer l'identifiant `human` aux IA : identifiants neutres et mélangés dans les prompts (par exemple `j1` à `j6`), traduits vers les vrais identifiants quand le moteur reçoit une cible. 3. Test qui vérifie qu'aucun prompt ne contient `human` ni « humain ». | Aucun. FON-09 (P2), QUAL-13 et QUAL-19 (P3) touchent les prompts sans couvrir ce point ; SEC-04 (P4) interdit seulement le **pseudo** `human`. | 1 h | Revue de PERF-01 (9 déc. 2026) |
+| FON-12 | P2 | ⚪ Pas urgente | Fonctionnel (prompts) | Les fragments de personnalité sont rédigés au masculin (« charmant, chaleureux », « stratège froid », « très mauvais joueur et très mauvais perdant », « Anxieux ») et envoyés tels quels aux IA féminines (Ines, Sarah). La ligne de genre ajoutée par `assemble_system_prompt` (« accorde au féminin ce que tu dis de toi ») limite l'effet, mais le prompt se contredit lui-même. | Rédiger les fragments en épicène quand c'est possible (« tu as du charme », « tu analyses froidement »), sinon une variante féminine par fragment ; test qui assemble chaque prénom féminin et vérifie l'absence des adjectifs masculins listés. | Aucun : QUAL-15 (P3) ne traite que la liste des prénoms féminins. | 30 min | Revue de FON-09 (9 déc. 2026) |
 
 ---
 
 ## 2. Changelog
 
 Les commits sont listés du plus récent au plus ancien. Chaque entrée reprend le message de commit, puis le détail.
+
+### `fix(FON-09): one rule for role claims, confession forbidden and bluff allowed`
+
+**Problème.** Rôle et personnalité sont tirés indépendamment, et leurs consignes sur la révélation du rôle se contredisaient, sans règle pour les départager :
+- un loup stratège ou manipulateur lisait « ne révèle jamais que tu es loup » (rôle) et « tu peux révéler ton rôle réel » (personnalité) ;
+- une sorcière impulsive (mauvais joueur, impatiente, paranoïaque) lisait « sans révéler ton rôle sauf si c'est stratégique » (rôle) et « tu ne révèles jamais ton rôle réel » (personnalité).
+
+La nouvelle preuve trouve 5 combinaisons contradictoires sur 15. Le modèle tranche alors au hasard.
+
+**Règle retenue.** Annoncer un rôle n'est jamais une preuve : les autres ne peuvent pas le vérifier. La règle porte donc sur la façon de le dire, pas sur le rôle :
+- **l'aveu est interdit à tous** : révéler son rôle par maladresse, sous la pression ou sous le coup de la colère ;
+- **le bluff est permis à tous**, loup compris : annoncer un rôle, le sien ou un autre, même en disant la vérité (« Oui, c'est moi le loup, votez donc pour moi ! »), si c'est un coup calculé pour son camp.
+
+La règle est écrite une seule fois, dans le bloc général. Les rôles n'en ont plus de propre. Les personnalités ne font que colorer son usage.
+
+**Changements.**
+
+| Zone | Fichiers | Changement |
+|---|---|---|
+| Règle unique | `agents/prompts.py` | Bloc général : « Ne révèle jamais ton rôle réel par aveu, maladresse ou pression. Annoncer un rôle, le tien ou un autre, est un bluff invérifiable : permis, même vrai, si c'est un coup calculé pour ton camp. » |
+| Loup | `agents/prompts.py` | « ne révèle jamais que tu es loup » est retiré du rôle : la règle générale s'applique. « Fais-toi passer pour un simple villageois, mens si nécessaire » reste. |
+| Sorcière | `agents/prompts.py` | La permission propre au rôle (« sauf si c'est stratégique ») est remplacée par la conséquence en jeu : « Annoncer ton rôle peut t'éviter un vote, mais si on te croit, les loups sauront qui viser. » |
+| Stratège, manipulateur | `agents/prompts.py` | « tu peux révéler ton rôle réel » devient un bluff : « Le bluff sur ton rôle, vrai ou faux, fait partie de tes coups calculés » ; « Annoncer un rôle, vrai ou faux, est l'un de tes outils de manipulation ». |
+| Personnalités impulsives | — | « Même en colère, tu ne révèles jamais ton rôle réel » est conservé : c'est l'interdiction de l'aveu, cohérente avec la règle générale. |
+| Filtre côté serveur | `agents/provider.py` | Inchangé sur le fond : un loup qui annonce son propre rôle n'est pas filtré, puisque c'est un bluff permis. Dénoncer son allié reste filtré (FON-02) : ce n'est pas un bluff sur soi, c'est livrer un autre joueur. Le commentaire est mis à jour. |
+| Preuve | `audit/preuves/scripts/fon09_regles_revelation.py`, `run_all.sh`, `README.md` | Nouveau script : assemble le prompt réel des 15 combinaisons et cherche une permission et une interdiction qui s'appliquent au même joueur. `cout03_taille_prompt.py`, qui manquait, est aussi ajouté à `run_all.sh`. |
+
+**Tests.**
+- 385 tests `pytest` et 108 tests Django, tous verts.
+- Nouveaux tests ou tests adaptés :
+  - règle unique présente une fois dans chacune des 15 combinaisons ;
+  - aucun rôle ne porte de règle de révélation propre ;
+  - plus aucune permission de « révéler » ;
+  - le stratège et le manipulateur bluffent ;
+  - les personnalités impulsives gardent l'interdiction de l'aveu ;
+  - le filtre laisse passer « Je suis loup. » et « Oui, c'est moi le loup-garou, votez donc pour moi ! ».
+- Preuve `fon09_regles_revelation.py` : 5 combinaisons contradictoires sur 15 avant (vérifié sur le prompt du commit précédent), 0 après.
+- Aucun appel LLM réel : la cohérence du texte se vérifie sans réseau. Mesurer l'effet sur le comportement demanderait de nombreux appels par combinaison.
+
+**Mesures.** Le prompt système passe de 860 à 894 jetons en moyenne (+4 %).
+
+**Limites connues.** La frontière entre aveu et bluff est laissée au jugement du modèle : aucun filtre ne peut distinguer un « je suis loup » calculé d'un aveu maladroit. C'est le choix assumé : un vrai joueur peut faire les deux.
+
+---
 
 ### `fix(FON-03): retry invalid votes with the reason and map pseudos to player ids`
 

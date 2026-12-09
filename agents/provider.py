@@ -45,8 +45,9 @@ _WOLF_SECRET_PATTERNS = [
         # dans la même phrase.
         rf"\b{_NIGHT}\b[^.!?]{{0,60}}\b{_WE} {_NIGHT_VERBS}\b",
         rf"\b{_WE} {_NIGHT_VERBS}\b[^.!?]{{0,60}}\b{_NIGHT}\b",
-        # Révélation du binôme : se dévoiler seul reste un choix de jeu (FON-09),
-        # dévoiler aussi son allié est la fuite classique d'une IA.
+        # Révélation du binôme. Annoncer son propre rôle, même vrai, reste permis :
+        # c'est un bluff que personne ne peut vérifier (FON-09). Dénoncer aussi son
+        # allié n'est pas un bluff, c'est la fuite classique d'une IA.
         r"\b(nous sommes|on est|nous etions|on etait) (les |des |tous les deux )?loups?\b",
         r"\bet moi,? (sommes|on est|etions|on etait) (les |des )?loups?\b",
         r"\b(est|sont|etait|etaient) (un |une |des )?loups? comme moi\b",

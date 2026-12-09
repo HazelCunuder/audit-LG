@@ -21,6 +21,40 @@ Ce document complète [`RAPPORT_AUDIT.md`](RAPPORT_AUDIT.md) et [`REPARTITION_TA
 
 Les commits sont listés du plus récent au plus ancien. Chaque entrée reprend le message de commit, puis le détail.
 
+### `fix(COUT-05): never call an AI provider without an API key`
+
+**Problème.** `build_ai_provider` construisait toujours le client OpenRouter. Sans `OPENROUTER_API_KEY`, cas courant en local où seule la clé Groq est renseignée, chaque tour où Groq échouait envoyait une requête par modèle OpenRouter avec l'en-tête `Bearer None`. Ces requêtes étaient forcément refusées, et elles coûtaient du temps sur l'échéance du tour. Sans aucune clé, rien ne prévenait avant la partie.
+
+**Changements.**
+
+| Zone | Fichiers | Changement |
+|---|---|---|
+| Client | `agents/client.py` | Propriété `configured` : une clé et au moins un modèle. Une clé vide ou faite d'espaces (`OPENROUTER_API_KEY=`, comme dans `.env.example`) compte comme absente. Un client non configuré échoue aussitôt, sans requête : protection valable aussi pour les scripts et les futurs usages. |
+| Assemblage | `game/providers.py` | Seuls les fournisseurs configurés sont mis dans la chaîne : Groq puis OpenRouter, l'un des deux, ou les deux en secours l'un de l'autre. Sans aucune clé : erreur journalisée à chaque partie lancée. Chaque tour échoue alors sans requête et le bandeau « IA injoignables » s'affiche (PERF-01). |
+| Contrôles système | `game/checks.py`, `render.yaml` | Aucune clé et `FAKE_AI` désactivé :<br>- **en développement** (`DEBUG`) : avertissement `game.W001` au lancement du serveur. Ce n'est pas une erreur, car elle bloquerait aussi `manage.py test` sur une machine sans clé ;<br>- **au déploiement** : erreur `game.E002` dans `check --deploy`, comme `game.E001` pour les mentions légales. Le build Render (`--fail-level ERROR`) échoue au lieu de mettre en ligne un jeu où aucune IA ne joue. `FAKE_AI=1` reste possible pour une démonstration. |
+| Documentation | `README.md`, `config/settings.py` | Comportement sans clé précisé dans le tableau des variables et dans le commentaire de `FAKE_AI`. |
+| Preuve | `audit/preuves/scripts/verifications_complementaires.py` | Le contrôle COUT-05 passe par la vraie chaîne (`build_ai_provider`) et compte les requêtes envoyées avec `Bearer None`, au lieu d'afficher seulement `api_key=None`. |
+
+**Tests.**
+- 392 tests `pytest` et 114 tests Django, tous verts.
+- Nouveaux tests :
+  - client sans clé (absente, vide, espaces) : échec immédiat, aucune requête ;
+  - client sans modèle non configuré ;
+  - les quatre cas d'assemblage : les deux clés, Groq seul, OpenRouter seul, clé vide ;
+  - aucune clé : erreur journalisée et aucune requête ;
+  - `game.W001` en développement seulement, `game.E002` au déploiement, aucun des deux avec une clé ou `FAKE_AI` ;
+  - vérifié aussi en réel : `check --deploy --fail-level ERROR` sans clé signale `game.E002` et échoue ; avec le `.env`, aucun contrôle ne signale rien.
+- Preuve : 2 requêtes `Bearer None` sur 5 à chaque tour où Groq échoue avant, 0 sur 3 après.
+- `perf01_latence_pire_cas.py` inchangé : 20 s par tour en panne totale.
+
+**Relecture.** La première version ne levait qu'un avertissement. Le build Render (`check --deploy --fail-level ERROR`) aurait donc mis en ligne un site sans clé. D'où l'erreur `game.E002` au déploiement.
+
+**Limites connues.**
+- Une clé présente mais invalide (révoquée, mal copiée) n'est détectée qu'au premier appel, par un refus 401. La vérifier au démarrage demanderait un appel réseau à chaque lancement.
+- Pendant la reprise, la mesure PERF-01 de `verifications_complementaires.py` est tombée à 0 s : la section utilisait un import supprimé avec l'ancien contrôle COUT-05, et l'erreur était avalée par un `except Exception`. Corrigé, la mesure est revenue à 20 s.
+
+---
+
 ### `fix(FON-09): one rule for role claims, confession forbidden and bluff allowed`
 
 **Problème.** Rôle et personnalité sont tirés indépendamment, et leurs consignes sur la révélation du rôle se contredisaient, sans règle pour les départager :

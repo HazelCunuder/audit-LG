@@ -1,10 +1,11 @@
+import os
 import random
 import threading
 import time
 
 from django.test import SimpleTestCase
 
-from agents.client import FallbackClient, GroqClient, OpenRouterClient
+from agents.client import FallbackClient, GroqClient, LLMProviderError, OpenRouterClient
 from engine.engine import GameEngine
 from engine.models import Role
 from game.providers import HumanProvider, RouterProvider, build_ai_provider, build_response
@@ -355,39 +356,79 @@ class CircuitBreakerTests(SimpleTestCase):
 
 
 class BuildAIProviderTests(SimpleTestCase):
-    """Avec une clé Groq, Groq passe en premier et OpenRouter sert de secours ;
-    sans clé Groq, OpenRouter seul (inutile de tenter Groq à chaque appel)."""
+    """Groq en premier, OpenRouter en secours ; seuls les fournisseurs dont la clé
+    est renseignée sont appelés (COUT-05)."""
 
     def _state(self):
         engine = GameEngine(rng=random.Random(1))
         engine.start("Umberto")
         return engine.state
 
-    def test_no_groq_key_uses_a_plain_openrouter_client(self):
-        import os
-        old = os.environ.pop("GROQ_API_KEY", None)
-        try:
+    def _chain(self, groq="", openrouter=""):
+        from unittest import mock
+        with mock.patch.dict(os.environ, {"GROQ_API_KEY": groq, "OPENROUTER_API_KEY": openrouter}):
             provider = build_ai_provider(self._state(), fake=False)
-            self.assertIsInstance(provider._client._client._client._client, OpenRouterClient)
-        finally:
-            if old is not None:
-                os.environ["GROQ_API_KEY"] = old
+        return provider._client._client._client._client  # Monitored → Budgeted → Deadline → fournisseurs
 
-    def test_groq_key_configured_puts_groq_first_and_openrouter_as_fallback(self):
-        import os
-        old = os.environ.get("GROQ_API_KEY")
-        os.environ["GROQ_API_KEY"] = "k"
-        try:
-            provider = build_ai_provider(self._state(), fake=False)
-            chain = provider._client._client._client._client  # Monitored → Budgeted → Deadline → Fallback
-            self.assertIsInstance(chain, FallbackClient)
-            self.assertIsInstance(chain.clients[0], GroqClient)
-            self.assertIsInstance(chain.clients[1], OpenRouterClient)
-        finally:
-            if old is None:
-                os.environ.pop("GROQ_API_KEY", None)
-            else:
-                os.environ["GROQ_API_KEY"] = old
+    def test_both_keys_put_groq_first_and_openrouter_as_fallback(self):
+        chain = self._chain(groq="g", openrouter="o")
+        self.assertIsInstance(chain, FallbackClient)
+        self.assertIsInstance(chain.clients[0], GroqClient)
+        self.assertIsInstance(chain.clients[1], OpenRouterClient)
+
+    def test_groq_key_only_never_falls_back_to_a_keyless_openrouter(self):
+        self.assertIsInstance(self._chain(groq="g"), GroqClient)
+
+    def test_openrouter_key_only_uses_openrouter_alone(self):
+        self.assertIsInstance(self._chain(openrouter="o"), OpenRouterClient)
+
+    def test_blank_key_counts_as_missing(self):
+        # « OPENROUTER_API_KEY= » tel que dans .env.example.
+        self.assertIsInstance(self._chain(groq="g", openrouter="   "), GroqClient)
+
+    def test_no_key_at_all_fails_each_turn_without_any_request(self):
+        sent = []
+
+        class NoNetwork:
+            def post(self, *args, **kwargs):
+                sent.append(args)
+                raise AssertionError("aucune requête ne doit partir sans clé")
+
+        with self.assertLogs("game.providers", level="ERROR") as logs:
+            chain = self._chain()
+        self.assertIn("Aucune clé GROQ_API_KEY ni OPENROUTER_API_KEY", logs.output[0])
+        chain.session = NoNetwork()
+        with self.assertRaises(LLMProviderError):
+            chain.complete("s", "u")
+        self.assertEqual(sent, [])
+
+
+class AIProviderKeysCheckTests(SimpleTestCase):
+    """COUT-05 : l'absence de toute clé est signalée au démarrage en développement,
+    et fait échouer le build de production."""
+
+    def _ids(self, check, groq="", openrouter="", fake=False, debug=False):
+        from unittest import mock
+        with mock.patch.dict(os.environ, {"GROQ_API_KEY": groq, "OPENROUTER_API_KEY": openrouter}), \
+                self.settings(FAKE_AI=fake, DEBUG=debug):
+            return [message.id for message in check(None)]
+
+    def test_development_warns_when_no_provider_key_is_set(self):
+        from game.checks import ai_provider_keys_check
+        self.assertEqual(self._ids(ai_provider_keys_check, debug=True), ["game.W001"])
+        # Hors DEBUG (tests, CI) : pas d'avertissement, le contrôle de déploiement prend le relais.
+        self.assertEqual(self._ids(ai_provider_keys_check, debug=False), [])
+
+    def test_deploy_fails_when_no_provider_key_is_set(self):
+        from game.checks import ai_provider_keys_deploy_check
+        self.assertEqual(self._ids(ai_provider_keys_deploy_check), ["game.E002"])
+
+    def test_silent_with_one_key_or_with_the_scripted_ai(self):
+        from game.checks import ai_provider_keys_check, ai_provider_keys_deploy_check
+        for check in (ai_provider_keys_check, ai_provider_keys_deploy_check):
+            self.assertEqual(self._ids(check, groq="g", debug=True), [])
+            self.assertEqual(self._ids(check, openrouter="o", debug=True), [])
+            self.assertEqual(self._ids(check, fake=True, debug=True), [])
 
 
 class TokenBudgetWiringTests(SimpleTestCase):

@@ -123,7 +123,7 @@ AI_TOKEN_BUDGET = env_int("AI_TOKEN_BUDGET", DEFAULT_TOKEN_BUDGET)
 # Sans client WebSocket connecté depuis ce délai, la partie est abandonnée (économise les jetons IA).
 IDLE_ABANDON_S = float(os.environ.get("IDLE_ABANDON_S", "30"))
 PHASE_PAUSE_S = float(os.environ.get("PHASE_PAUSE_S", "2.5"))
-# FAKE_AI=1 : IA scriptée locale, pour tester l'interface sans clé OpenRouter.
+# FAKE_AI=1 : IA scriptée locale, pour tester l'interface sans clé API (Groq ni OpenRouter).
 # Adresse affichée sur les pages de confidentialité et de mentions légales pour
 # exercer ses droits. Obligatoire en production (contrôle `check --deploy`).
 PRIVACY_CONTACT_EMAIL = os.environ.get("PRIVACY_CONTACT_EMAIL", "")

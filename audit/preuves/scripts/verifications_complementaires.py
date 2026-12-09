@@ -39,13 +39,30 @@ print(f"[FON-03] réponse présente mais cible invalide : {per_voter:.0f} appel(
       + ("pas de relance" if per_voter == 1 else "relance avec la raison du refus"))
 
 # 5. Client OpenRouter appelé sans clé (COUT-05)
-from agents.client import OpenRouterClient
-os.environ.pop("OPENROUTER_API_KEY", None)
-print("[COUT-05] clé OpenRouter sans variable :", OpenRouterClient(models=["m"]).api_key)
+import requests as _requests
+from game.providers import build_ai_provider
+sent = []
+_real_post = _requests.Session.post
+def _counting_post(self, url, **kw):
+    sent.append((url, kw.get("headers", {}).get("Authorization")))
+    raise _requests.ConnectionError("aucun réseau dans la preuve")
+_requests.Session.post = _counting_post
+saved = {k: os.environ.pop(k, None) for k in ("OPENROUTER_API_KEY", "GROQ_API_KEY")}
+os.environ["GROQ_API_KEY"] = "cle-groq-factice"  # Groq configuré, OpenRouter non : cas courant en local
+try:
+    ai = build_ai_provider(new_game("x", rng=random.Random(0)), fake=False)
+    ai.get_action("ia_1", {"phase": "jour_debat", "alive_players": [], "main_room_log": [], "self_role": "villageois"})
+finally:
+    _requests.Session.post = _real_post
+    os.environ.pop("GROQ_API_KEY", None)
+    os.environ.update({k: v for k, v in saved.items() if v is not None})
+sans_cle = sum(1 for _, auth in sent if auth in ("Bearer None", "Bearer "))
+print(f"[COUT-05] Groq en échec, OpenRouter sans clé : {sans_cle} requête(s) envoyée(s) avec « Bearer None » "
+      f"(sur {len(sent)} requêtes HTTP)")
 
 # 6. Latence pire cas d'un tour d'IA, avec la chaîne de production (échéance du tour, PERF-01)
 import requests
-from agents.client import GroqClient, FallbackClient, TurnDeadlineClient
+from agents.client import GroqClient, FallbackClient, OpenRouterClient, TurnDeadlineClient
 clock = [0.0]
 def now():
     return clock[0]

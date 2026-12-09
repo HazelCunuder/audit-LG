@@ -356,8 +356,6 @@ def build_ai_provider(state, fake: bool, fake_delay_s: float = 0.4, health: AIHe
     `on_call` (optionnel) reçoit en plus le modèle réellement utilisé."""
     if fake:
         return FakeAIProvider(delay_s=fake_delay_s)
-    import os
-
     from agents.client import (
         DEFAULT_TOKEN_BUDGET,
         BudgetedClient,
@@ -379,10 +377,19 @@ def build_ai_provider(state, fake: bool, fake_delay_s: float = 0.4, health: AIHe
             on_usage(usage)
 
     # Groq d'abord (gratuit, modèles choisis), OpenRouter en secours une fois
-    # toute la liste GROQ_MODELS à quota. Sans clé Groq, OpenRouter seul.
-    client = OpenRouterClient(on_usage=record_usage, on_call=on_call)
-    if os.environ.get("GROQ_API_KEY"):
-        client = FallbackClient([GroqClient(on_usage=record_usage, on_call=on_call), client])
+    # toute la liste GROQ_MODELS à quota. Seuls les fournisseurs dont la clé est
+    # renseignée sont appelés (COUT-05) : un fournisseur sans clé refuserait chaque
+    # requête après un aller-retour réseau.
+    providers = [GroqClient(on_usage=record_usage, on_call=on_call),
+                 OpenRouterClient(on_usage=record_usage, on_call=on_call)]
+    configured = [c for c in providers if c.configured]
+    if not configured:
+        # Aucun fournisseur : chaque tour échoue aussitôt, sans requête, et le
+        # bandeau « IA injoignables » s'affiche. Signalé aussi par `manage.py check`.
+        logger.error("Aucune clé GROQ_API_KEY ni OPENROUTER_API_KEY : les IA ne peuvent pas jouer "
+                     "(FAKE_AI=1 pour une IA scriptée).")
+        configured = providers[:1]
+    client = configured[0] if len(configured) == 1 else FallbackClient(configured)
 
     ia = {pid: p for pid, p in state.players.items() if not p.is_human}
     provider = AIActionProvider(

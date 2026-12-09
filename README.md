@@ -61,9 +61,9 @@ Puis ouvrir <http://127.0.0.1:8000>.
 
 | Variable | Description |
 |---|---|
-| `OPENROUTER_API_KEY` | Clé OpenRouter (secours, palier gratuit) |
+| `OPENROUTER_API_KEY` | Clé OpenRouter (secours, palier gratuit). Sans clé, OpenRouter n'est jamais appelé |
 | `OPENROUTER_MODELS` | Modèles séparés par des virgules, essayés dans l'ordre |
-| `GROQ_API_KEY` / `GROQ_MODELS` | Fournisseur principal (sans clé : OpenRouter seul) |
+| `GROQ_API_KEY` / `GROQ_MODELS` | Fournisseur principal (sans clé : OpenRouter seul). Sans aucune des deux clés (et sans `FAKE_AI=1`) : avertissement `game.W001` au lancement en développement, erreur `game.E002` qui fait échouer le build de production (`check --deploy`) |
 | `DJANGO_SECRET_KEY` | Obligatoire en production |
 | `DATABASE_URL` | Base PostgreSQL du suivi des coûts (vide = `db.sqlite3` local) |
 | `DJANGO_SUPERUSER_USERNAME` / `DJANGO_SUPERUSER_PASSWORD` | Compte de l'admin Django, créé au build par `manage.py ensure_admin` s'il n'existe pas |

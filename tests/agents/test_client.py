@@ -552,3 +552,22 @@ def test_json_validation_refusal_is_logged_and_the_next_model_answers(caplog):
     with caplog.at_level("WARNING", logger="agents.client"):
         assert client.complete("s", "u") == '{"message": null, "action": null}'
     assert "m1 n'a pas produit de JSON valide" in caplog.text
+
+
+# --- COUT-05 : aucun appel sans clé ------------------------------------------
+
+@pytest.mark.parametrize("client_cls", [GroqClient, OpenRouterClient])
+@pytest.mark.parametrize("key", [None, "", "   "])
+def test_client_without_key_fails_without_sending_anything(client_cls, key, monkeypatch):
+    monkeypatch.delenv(client_cls.API_KEY_ENV_VAR, raising=False)
+    session = FakeSession([])
+    client = client_cls(models=["m"], api_key=key, session=session)
+    assert not client.configured
+    with pytest.raises(client_cls.ERROR_CLS):
+        client.complete("s", "u")
+    assert session.requests == []
+
+
+def test_client_without_models_is_not_configured():
+    assert not GroqClient(models=[], api_key="k").configured
+    assert GroqClient(models=["m"], api_key=" k ").api_key == "k"

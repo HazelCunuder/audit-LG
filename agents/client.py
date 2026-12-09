@@ -96,7 +96,9 @@ class _ChatCompletionClient:
             else _parse_model_list(os.environ.get(self.MODELS_ENV_VAR)) or list(self.DEFAULT_MODELS)
         )
         self.models = [m for m in configured if m not in self.EXCLUDED_MODELS]
-        self.api_key = api_key if api_key is not None else os.environ.get(self.API_KEY_ENV_VAR)
+        key = api_key if api_key is not None else os.environ.get(self.API_KEY_ENV_VAR)
+        # « OPENROUTER_API_KEY= » (ligne vide de .env.example) compte comme absente.
+        self.api_key = (key or "").strip() or None
         self.timeout = timeout
         self.session = session if session is not None else requests.Session()
         # Rappel optionnel recevant le dict `usage` (jetons) de chaque appel facturé (réponse 200, même coupée).
@@ -232,7 +234,16 @@ class _ChatCompletionClient:
                 shortest_wait = wait if shortest_wait is None else min(shortest_wait, wait)
         return None, shortest_wait
 
+    @property
+    def configured(self) -> bool:
+        """Une clé API et au moins un modèle : sinon, inutile d'appeler le fournisseur."""
+        return self.api_key is not None and bool(self.models)
+
     def complete(self, system_prompt: str, user_content: str, deadline: float | None = None) -> str:
+        if not self.configured:
+            # COUT-05 : sans clé, chaque requête serait refusée (« Bearer None ») après
+            # un aller-retour réseau. On échoue tout de suite, sans rien envoyer.
+            raise self.ERROR_CLS(f"{type(self).__name__} non configuré : {self.API_KEY_ENV_VAR} absente")
         content, wait = self._try_each_model(system_prompt, user_content, deadline)
         remaining = self._remaining(deadline)
         # Tous les modèles sont saturés pour quelques secondes (quota par minute) :

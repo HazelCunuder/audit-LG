@@ -25,11 +25,12 @@ if not SECRET_KEY:
         )
     SECRET_KEY = "dev-insecure-key"
 
-ALLOWED_HOSTS = ["localhost", "127.0.0.1", "[::1]", "testserver"]
+# « testserver » n'est plus listé : le client de test de Django l'ajoute lui-même.
+ALLOWED_HOSTS = ["localhost", "127.0.0.1", "[::1]"]
 if os.environ.get("RENDER_EXTERNAL_HOSTNAME"):
     ALLOWED_HOSTS.append(os.environ["RENDER_EXTERNAL_HOSTNAME"])
 ALLOWED_HOSTS += [h for h in os.environ.get("ALLOWED_HOSTS", "").split(",") if h]
-CSRF_TRUSTED_ORIGINS = [f"https://{h}" for h in ALLOWED_HOSTS if "." in h and h != "testserver"]
+CSRF_TRUSTED_ORIGINS = [f"https://{h}" for h in ALLOWED_HOSTS if "." in h]
 
 INSTALLED_APPS = [
     "daphne",
@@ -47,6 +48,7 @@ INSTALLED_APPS = [
 
 MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware",
+    "config.csp.ContentSecurityPolicyMiddleware",
     "whitenoise.middleware.WhiteNoiseMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
     "django.middleware.common.CommonMiddleware",
@@ -85,6 +87,20 @@ DATABASES = {
 # Sessions dans un cookie signé : pas besoin de table de sessions.
 SESSION_ENGINE = "django.contrib.sessions.backends.signed_cookies"
 SESSION_COOKIE_HTTPONLY = True
+
+# --- HTTPS (SEC-06) ---
+# Hors DEBUG, le site n'est servi qu'en HTTPS. Render (comme Cloudflare) termine
+# TLS et transmet le protocole d'origine dans X-Forwarded-Proto.
+if not DEBUG:
+    SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
+    SECURE_SSL_REDIRECT = True
+    SESSION_COOKIE_SECURE = True
+    CSRF_COOKIE_SECURE = True
+    # HSTS court au départ (1 h) : on l'allonge une fois le HTTPS confirmé en production.
+    SECURE_HSTS_SECONDS = int(os.environ.get("SECURE_HSTS_SECONDS", "3600"))
+    SECURE_HSTS_INCLUDE_SUBDOMAINS = True
+    # Pas de « preload » : réservé aux domaines racines, impossible sur *.onrender.com.
+    SILENCED_SYSTEM_CHECKS = ["security.W021"]
 
 # Un seul process => couche de canaux en mémoire (pas de Redis).
 CHANNEL_LAYERS = {"default": {"BACKEND": "channels.layers.InMemoryChannelLayer"}}

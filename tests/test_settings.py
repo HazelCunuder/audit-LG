@@ -35,3 +35,21 @@ def test_debug_mode_still_starts_without_secret_key():
     result = run_settings("print(settings.DEBUG)", DJANGO_DEBUG="1")
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip() == "True"
+
+
+def test_production_enables_https_settings():
+    code = ("print(settings.SECURE_SSL_REDIRECT, settings.SESSION_COOKIE_SECURE, settings.CSRF_COOKIE_SECURE, "
+            "settings.SECURE_HSTS_SECONDS > 0, settings.SECURE_PROXY_SSL_HEADER, 'testserver' in settings.ALLOWED_HOSTS)")
+    result = run_settings(code, DJANGO_DEBUG="0", DJANGO_SECRET_KEY="une-vraie-cle")
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "True True True True ('HTTP_X_FORWARDED_PROTO', 'https') False"
+
+
+def test_check_deploy_has_no_security_warning():
+    result = subprocess.run(
+        [sys.executable, "manage.py", "check", "--deploy", "--fail-level", "WARNING"],
+        cwd=ROOT, capture_output=True, text=True,
+        env={**{k: v for k, v in os.environ.items() if not k.startswith("DJANGO_")},
+             "DJANGO_DEBUG": "0", "DJANGO_SECRET_KEY": "cle-longue-et-aleatoire-" + "k3Yq9" * 10},
+    )
+    assert result.returncode == 0, result.stdout + result.stderr

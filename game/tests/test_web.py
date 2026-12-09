@@ -184,3 +184,23 @@ class SelfHostedFontsTests(SimpleTestCase):
 
         for name in ("lilita-one-latin.woff2", "nunito-latin.woff2"):
             self.assertIsNotNone(finders.find(f"game/fonts/{name}"), name)
+
+
+class SecurityHeadersTests(SimpleTestCase):
+    """SEC-06 : politique de sécurité du contenu sur toutes les pages, sans script en ligne."""
+
+    def test_pages_send_a_strict_content_security_policy(self):
+        for url in ("/", "/confidentialite/", "/admin/login/"):
+            csp = Client().get(url).headers.get("Content-Security-Policy", "")
+            self.assertIn("default-src 'self'", csp, url)
+            self.assertIn("script-src 'self'", csp, url)
+            self.assertNotIn("unsafe-inline", csp, url)
+
+    @override_settings(**FAST)
+    def test_play_page_has_no_inline_event_handler(self):
+        owner = Client()
+        owner.post("/nouvelle-partie/", WOLF_ALICE)
+        html = owner.get("/jouer/").content.decode()
+        session.abandon()
+        self.assertNotIn("onsubmit=", html)
+        self.assertIn('data-confirm="Abandonner la partie ?"', html)

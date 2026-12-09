@@ -226,5 +226,13 @@
     } else dt.classList.add("hidden");
   }, 250);
 
+  // Confirmation avant d'abandonner (en JS plutôt qu'en attribut onsubmit,
+  // que la politique de sécurité du contenu bloque : SEC-06).
+  document.querySelectorAll("form[data-confirm]").forEach((form) => {
+    form.addEventListener("submit", (event) => {
+      if (!window.confirm(form.dataset.confirm)) event.preventDefault();
+    });
+  });
+
   connect();
 })();

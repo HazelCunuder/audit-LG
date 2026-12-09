@@ -41,7 +41,10 @@ class RecordingLLM:
     def complete(self, system_prompt, user_content):
         self.calls.append((len(ENC.encode(system_prompt)), len(ENC.encode(user_content))))
         ids = [l.split(" (")[0] for l in user_content.split("Joueurs vivants : ")[1].split("\n")[0].rstrip(".").split(", ")]
-        legal = user_content.split("Actions autorisées : ")[1].split("]")[0]
+        # Ligne d'instructions du prompt (formulation de QUAL-13) : « Action possible ce
+        # tour-ci, à indiquer dans "type" : "day_vote" (…). », absente s'il n'y a rien à jouer.
+        marker = "Action possible ce tour-ci"
+        legal = user_content.split(marker)[1].split(". IMPORTANT")[0] if marker in user_content else ""
         action = None
         for t in ("night_kill_target", "witch_poison", "witch_heal", "day_vote"):
             if t in legal:

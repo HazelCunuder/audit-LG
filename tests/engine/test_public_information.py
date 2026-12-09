@@ -75,3 +75,29 @@ def test_votes_assigned_by_default_are_marked_in_the_announcement():
     ballots = announcement.removeprefix("🗳️ Votes : ").rstrip(".").split(", ")
     assert [b for b in ballots if b.endswith("(vote par défaut)")] == [ballots[2]]
     assert ballots[2].startswith("Benji → ")
+
+
+class NeverCalled:
+    def get_action(self, player_id, context):
+        raise AssertionError("aucun appel attendu")
+
+
+def test_no_debate_nor_vote_with_only_two_players_left():
+    """FON-10 : à 1 contre 1, le vote finit forcément à égalité."""
+    state = make_state()
+    state.players["ia_2"].alive = False
+    state.players["ia_3"].alive = False
+    eliminated, fallback = _engine(state).run_day_cycle(NeverCalled(), is_time_up=lambda: False)
+    assert (eliminated, fallback) == (None, [])
+    assert "Pas de vote aujourd'hui" in state.main_room_log[-1]["text"]
+
+
+def test_a_village_victory_without_survivors_is_announced():
+    state = make_state()
+    for p in state.players.values():
+        p.alive = False
+    engine = _engine(state)
+    assert engine.check_and_set_winner().value == "villageois"
+    assert "Plus personne n'est en vie" in state.main_room_log[-1]["text"]
+    engine.check_and_set_winner()
+    assert sum("Plus personne" in e["text"] for e in state.main_room_log) == 1

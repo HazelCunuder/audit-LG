@@ -37,3 +37,17 @@ def test_wolves_win_on_strict_superiority_three_vs_two_reduced_to_two_vs_one():
     state.get("ia_4").alive = False
     state.get("ia_5").alive = False
     assert check_victory(state) == Camp.LOUPS  # 2 loups vs 1 other
+
+
+# --- FON-10 : cas limites -----------------------------------------------------
+
+def test_village_wins_when_everyone_is_dead():
+    state = make_state_with_roles({"ia_1": Role.LOUP, "ia_2": Role.SORCIERE})
+    state.get("ia_1").alive = False
+    state.get("ia_2").alive = False
+    assert check_victory(state) == Camp.VILLAGEOIS
+
+
+def test_one_wolf_against_one_villager_is_not_yet_a_wolf_victory():
+    state = make_state_with_roles({"ia_1": Role.LOUP, "ia_2": Role.SORCIERE})
+    assert check_victory(state) is None

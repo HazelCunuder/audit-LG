@@ -488,7 +488,8 @@ class LegalNoticeTests(SimpleTestCase):
         resp = Client().get("/mentions-legales/")
         self.assertEqual(resp.status_code, 200)
         for text in ("Studio Test", "1 rue de l&#x27;Exemple", "Camille Exemple",
-                     "mailto:contact@example.org", "Render Services, Inc."):
+                     "mailto:contact@example.org", "Render Services, Inc.",
+                     "525 Brannan Street", "+1 415-319-8186"):
             self.assertContains(resp, text)
 
     def test_every_page_links_to_the_legal_notice(self):

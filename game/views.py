@@ -29,6 +29,7 @@ def _legal_context() -> dict:
         "publisher": settings.LEGAL_PUBLISHER,
         "publisher_address": settings.LEGAL_PUBLISHER_ADDRESS,
         "publication_director": settings.LEGAL_PUBLICATION_DIRECTOR,
+        "minimum_age": settings.MINIMUM_AGE,
     }
 
 
@@ -50,6 +51,7 @@ def home(request):
         "can_resume": mine and session.running and not session.finished,
         "error": request.GET.get("erreur"),
         "roles": ROLE_CHOICES,
+        "minimum_age": settings.MINIMUM_AGE,
     })
 
 

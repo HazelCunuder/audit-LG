@@ -43,7 +43,7 @@
             {% endfor %}
           </div>
         </fieldset>
-        <p class="text-xs text-parchment/70">Ton pseudo et tes messages sont envoyés à des fournisseurs d'IA situés aux États-Unis (Groq, OpenRouter) pour faire parler les IA : n'y écris rien de personnel. En lançant une partie, tu acceptes les <a href="{% url 'legal' %}#regles" class="text-ember underline">règles d'usage</a>.</p>
+        <p class="text-xs text-parchment/70">Ton pseudo et tes messages sont envoyés à des fournisseurs d'IA situés aux États-Unis (Groq, OpenRouter) pour faire parler les IA : n'y écris rien de personnel. Jeu réservé aux <strong>{{ minimum_age }} ans et plus</strong>. En lançant une partie, tu acceptes les <a href="{% url 'legal' %}#regles" class="text-ember underline">règles d'usage</a>.</p>
         <button class="btn btn-primary w-full text-lg" type="submit">Commencer une partie</button>
       </form>
     {% endif %}

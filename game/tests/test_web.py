@@ -184,6 +184,12 @@ class PrivacyPageTests(SimpleTestCase):
     def test_home_tells_where_messages_are_sent_before_starting(self):
         self.assertContains(Client().get("/"), "IA situés aux États-Unis (Groq, OpenRouter)")
 
+    def test_minimum_age_is_shown_on_home_and_privacy_page(self):
+        """RGPD-05 : âge minimum affiché, configurable."""
+        with override_settings(MINIMUM_AGE=16):
+            self.assertContains(Client().get("/"), "16 ans et plus")
+            self.assertContains(Client().get("/confidentialite/"), "Âge minimum : 16 ans")
+
 
 LEGAL = dict(
     PRIVACY_CONTACT_EMAIL="contact@example.org",

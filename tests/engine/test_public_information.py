@@ -51,7 +51,8 @@ def test_votes_are_announced_publicly_before_the_result():
     )
     texts = [e["text"] for e in state.main_room_log if e["author"] is None]
     assert texts == [
-        "🗳️ Votes : Capucine → Sarah, Sarah → Ines, Benji → Sarah, Ines → Sarah.",
+        # Jour 1 : le vote commence après l'humain (rotation, FON-07).
+        "🗳️ Votes : Sarah → Ines, Benji → Sarah, Ines → Sarah, Capucine → Sarah.",
         "Sarah a été éliminé par le vote.",
     ]
 
@@ -73,8 +74,8 @@ def test_votes_assigned_by_default_are_marked_in_the_announcement():
     )
     announcement = next(e["text"] for e in state.main_room_log if e["text"].startswith("🗳️"))
     ballots = announcement.removeprefix("🗳️ Votes : ").rstrip(".").split(", ")
-    assert [b for b in ballots if b.endswith("(vote par défaut)")] == [ballots[2]]
-    assert ballots[2].startswith("Benji → ")
+    marked = [b for b in ballots if b.endswith("(vote par défaut)")]
+    assert len(marked) == 1 and marked[0].startswith("Benji → ")
 
 
 class NeverCalled:

@@ -278,3 +278,13 @@ class ContrastTests(SimpleTestCase):
         colour = lambda name: re.search(rf"--color-{name}:\s*#([0-9a-fA-F]{{6}})", css).group(1)
         for background in ("000000", colour("ink")):
             self.assertGreaterEqual(self._ratio(colour("blood-light"), background), 4.5, background)
+
+
+class ResponsiveLayoutTests(SimpleTestCase):
+    """Garde-fous de mise en page, mesurés dans un navigateur (voir PR) :
+    les classes Tailwind ci-dessous corrigent un débordement observé."""
+
+    def test_role_selector_uses_two_columns_in_the_narrow_desktop_panel(self):
+        # QUAL-08 : entre 1024 et 1280 px, la page passe en deux colonnes et
+        # 4 boutons par ligne ne tiennent plus dans le panneau.
+        self.assertContains(Client().get("/"), "sm:grid-cols-4 lg:grid-cols-2 xl:grid-cols-4")

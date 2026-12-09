@@ -34,7 +34,7 @@
         </label>
         <fieldset>
           <legend class="mb-1 font-display text-lg">Ton rôle</legend>
-          <div class="grid grid-cols-2 gap-2 sm:grid-cols-4">
+          <div class="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-2 xl:grid-cols-4">
             {% for value, label in roles %}
             <label class="inset cursor-pointer whitespace-nowrap rounded-lg px-2 py-2 text-center has-[:checked]:ring-2 has-[:checked]:ring-ember">
               <input type="radio" name="role" value="{{ value }}" class="sr-only"{% if forloop.first %} checked{% endif %}>

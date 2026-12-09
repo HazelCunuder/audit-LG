@@ -30,6 +30,13 @@ from game.providers import AIHealth, HumanProvider, RouterProvider, build_ai_pro
 logger = logging.getLogger(__name__)
 INTERRUPTED_TEXT = "⚠️ La partie a été interrompue par une erreur du serveur. Tu peux en lancer une nouvelle."
 
+# QUAL-18 : l'état est diffusé quand un changement est signalé (_notify). Ce délai
+# n'est qu'un filet de sécurité pour un changement qui n'aurait pas été signalé.
+WATCH_FALLBACK_S = 1.0
+# Intervalle minimal entre deux diffusions : les changements d'une même rafale
+# (début de tour, « X réfléchit », message) partent en un seul envoi.
+MIN_PUBLISH_INTERVAL_S = 0.1
+
 # Préfixe du groupe de diffusion : chaque partie a son propre groupe
 # (`game-<identifiant>`), pour qu'un onglet resté ouvert sur une ancienne partie
 # ne reçoive jamais l'état de la suivante (SEC-01).
@@ -143,6 +150,8 @@ class StartLimiter:
 class GameSession:
     def __init__(self):
         self._lock = threading.Lock()
+        # Un seul envoi à la fois : un état plus ancien ne peut pas partir après un plus récent.
+        self._publish_lock = threading.Lock()
         self.reset()
 
     def reset(self) -> None:
@@ -167,6 +176,8 @@ class GameSession:
         # permet aux consumers de vérifier qu'ils parlent bien de cette partie.
         self.game_id: str = uuid.uuid4().hex
         self._stop = threading.Event()
+        # Signale au thread de diffusion que l'état a changé (QUAL-18).
+        self._dirty = threading.Event()
         self.running = False
         self.debate_deadline: float | None = None
         self._last_payload = None
@@ -221,6 +232,7 @@ class GameSession:
             if old_human:
                 old_human.cancel()
             old_group = self.group
+            self._dirty.set()  # réveille le thread de diffusion de l'ancienne partie, qui s'arrête
             self._cancel_max_timer()
             self._cancel_purge_timer()
             self.reset()
@@ -234,7 +246,7 @@ class GameSession:
             self.engine = GameEngine(debate_duration_s=settings.DEBATE_DURATION_S, rng=random.Random())
             state = self.engine.start(pseudo, human_role)
             self.human = HumanProvider(
-                settings.HUMAN_TIMEOUT_S, on_change=self.publish,
+                settings.HUMAN_TIMEOUT_S, on_change=self._notify,
                 max_consecutive_timeouts=max_human_timeouts(),
                 on_inactive=lambda: self._abandon_if_current(gen, "joueur inactif"),
             )
@@ -248,6 +260,7 @@ class GameSession:
                 self.engine, ai, self.human, stop,
                 on_thinking=lambda name: self._set_thinking(gen, name),
                 debate_time_left=lambda: self._debate_time_left(gen),
+                on_turn=self._notify,
             )
             self.running = True
             threading.Thread(target=self._run, args=(gen, self.engine, provider, stop), daemon=True, name="game-loop").start()
@@ -272,6 +285,7 @@ class GameSession:
     def _set_thinking(self, gen, name) -> None:
         if gen is self._gen:
             self.thinking = name
+            self._notify()
 
     def abandon(self) -> None:
         """Arrête la partie tout de suite et efface ses données (RGPD-04). Le thread de jeu
@@ -307,6 +321,7 @@ class GameSession:
             self.ai_stats = {"model": None, "calls": 0, "total_tokens": 0}
             self._day_ai_stats = {"model": None, "calls": 0, "total_tokens": 0}
         self._gen = object()  # les threads de l'ancienne partie n'agissent plus sur la session
+        self._dirty.set()  # le thread de diffusion se réveille et s'arrête
         self._close_group(group)
 
     def _cancel_purge_timer(self) -> None:
@@ -380,6 +395,7 @@ class GameSession:
     def _run(self, gen, engine, provider, stop) -> None:
         def say(text: str) -> None:
             engine.state.main_room_log.append({"author": None, "text": text})
+            self._notify()
 
         try:
             say("🌙 La nuit tombe, le village s'endort…")
@@ -389,6 +405,7 @@ class GameSession:
                     if stop.is_set():
                         break
                     engine.run_night_cycle(provider)
+                    self._notify()  # résultats de la nuit annoncés par le moteur
                     if engine.check_and_set_winner() is not None:
                         break
                     self._pause(stop)
@@ -396,9 +413,11 @@ class GameSession:
                     deadline = time.time() + engine.debate_duration_s
                     if gen is self._gen:
                         self.debate_deadline = deadline
+                        self._notify()
                     engine.run_day_cycle(provider, is_time_up=lambda: stop.is_set() or time.time() >= deadline)
                     if gen is self._gen:
                         self.debate_deadline = None
+                        self._notify()  # résultat du vote annoncé par le moteur
                     if engine.check_and_set_winner() is not None:
                         break
                     engine.state.cycle += 1
@@ -431,13 +450,29 @@ class GameSession:
                 self.publish()
 
     # --- diffusion ----------------------------------------------------------
+    def _notify(self) -> None:
+        """Signale un changement d'état : le thread de diffusion se réveille aussitôt."""
+        self._dirty.set()
+
     def _watch(self, gen) -> None:
+        """Diffuse l'état à chaque changement signalé (QUAL-18), au lieu de le reconstruire
+        toutes les 250 ms. Sans signal, une diffusion de secours a lieu chaque seconde."""
+        dirty = self._dirty
         while gen is self._gen and self.running:
+            dirty.wait(WATCH_FALLBACK_S)
+            # Regroupe les changements qui arrivent dans la foulée en un seul envoi.
+            time.sleep(MIN_PUBLISH_INTERVAL_S)
+            dirty.clear()
+            if gen is not self._gen:
+                break
             self.publish()
-            time.sleep(0.25)
 
     def publish(self) -> None:
         """Diffuse l'état s'il a changé depuis le dernier envoi."""
+        with self._publish_lock:
+            self._publish()
+
+    def _publish(self) -> None:
         loop = self.loop
         if not self.active or loop is None or loop.is_closed():
             return  # aucun client connecté : il recevra l'état complet à sa connexion
@@ -483,7 +518,7 @@ class GameSession:
             if not at_night:
                 self._day_ai_stats = _add_call(self._day_ai_stats, model, total)
         if not at_night:
-            self.publish()
+            self._notify()
 
     def _public_ai_stats(self, over: bool) -> dict:
         """Badge de transparence « modèle · jetons » affiché au joueur.

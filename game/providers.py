@@ -196,7 +196,7 @@ class RouterProvider:
     """Aiguille les appels du moteur : joueur humain -> HumanProvider, sinon IA."""
 
     def __init__(self, engine, ai_provider, human: HumanProvider, stop: threading.Event, on_thinking=None,
-                 debate_time_left=None):
+                 debate_time_left=None, on_turn=None):
         self.engine = engine
         self.ai = ai_provider
         self.human = human
@@ -204,12 +204,16 @@ class RouterProvider:
         self.on_thinking = on_thinking or (lambda name: None)
         # Secondes restantes du débat en cours (None si inconnu) : borne le tour humain (FON-04).
         self.debate_time_left = debate_time_left or (lambda: None)
+        # Appelé au début de chaque tour : le moteur vient d'appliquer le tour précédent
+        # (message, changement de phase), l'état est à diffuser (QUAL-18).
+        self.on_turn = on_turn or (lambda: None)
         self._turn = 0
 
     def get_action(self, player_id: str, context: dict) -> dict | None:
         # Partie abandonnée : on répond None tout de suite, le moteur applique ses replis.
         if self.stop.is_set():
             return None
+        self.on_turn()
         state = self.engine.state
         player = state.get(player_id)
         if not player.is_human:

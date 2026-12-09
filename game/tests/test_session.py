@@ -405,3 +405,53 @@ class DebateDurationTests(SimpleTestCase):
         start = time.monotonic()
         self.assertTrue(wait_until(lambda: session.engine.state.phase != Phase.JOUR_DEBAT, timeout=10))
         self.assertLess(time.monotonic() - start, 3)  # avant correction : 30 s (délai humain complet)
+
+
+@override_settings(FAKE_AI=True, FAKE_AI_DELAY_S=0, PHASE_PAUSE_S=0, HUMAN_TIMEOUT_S=30, DEBATE_DURATION_S=5,
+                   IDLE_ABANDON_S=60)
+class EventDrivenBroadcastTests(SimpleTestCase):
+    """QUAL-18 : l'état est diffusé sur changement, pas reconstruit toutes les 250 ms."""
+
+    def setUp(self):
+        session.abandon()
+        session.reset()
+        self.publishes = []
+        session.publish = lambda: self.publishes.append(time.monotonic())  # compte les diffusions du thread
+
+    def tearDown(self):
+        del session.publish
+        session.abandon()
+
+    def _start_waiting_for_the_human(self):
+        session.start("owner", "Alice", Role.LOUP)  # le loup humain est sollicité dès la 1re nuit
+        self.assertTrue(wait_until(lambda: session.human and session.human.pending, timeout=5))
+        time.sleep(0.3)
+
+    def test_no_rebuild_storm_while_nothing_changes(self):
+        self._start_waiting_for_the_human()
+        before = len(self.publishes)
+        time.sleep(2)
+        self.assertLessEqual(len(self.publishes) - before, 3)  # avant : 8 (toutes les 250 ms)
+
+    def test_a_signalled_change_is_broadcast_quickly(self):
+        self._start_waiting_for_the_human()
+        before = len(self.publishes)
+        t0 = time.monotonic()
+        session._notify()
+        self.assertTrue(wait_until(lambda: len(self.publishes) > before, timeout=2))
+        self.assertLess(self.publishes[before] - t0, 0.3)
+
+    def test_burst_of_changes_is_grouped(self):
+        self._start_waiting_for_the_human()
+        before = len(self.publishes)
+        for _ in range(20):
+            session._notify()
+        time.sleep(0.5)
+        self.assertLessEqual(len(self.publishes) - before, 3)
+
+    def test_broadcast_thread_stops_with_the_game(self):
+        self._start_waiting_for_the_human()
+        session.abandon()
+        time.sleep(0.3)
+        self.assertFalse([t for t in __import__("threading").enumerate()
+                          if t.name == "game-watch" and t.is_alive()])

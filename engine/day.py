@@ -11,6 +11,20 @@ from engine.models import ActionType, GameState
 from engine.provider import ActionProvider, request_with_retry
 
 
+def speaking_order(state: GameState) -> list[str]:
+    """Joueurs vivants, en commençant par un joueur différent chaque jour.
+
+    L'ordre de création place l'humain en premier : sans rotation, il ouvrait
+    chaque débat sans information et votait toujours le premier (FON-07). Le
+    décalage suit le numéro du jour, et le jour 1 ne commence pas par l'humain.
+    """
+    alive_ids = state.alive_ids()
+    if not alive_ids:
+        return []
+    offset = state.cycle % len(alive_ids)
+    return alive_ids[offset:] + alive_ids[:offset]
+
+
 def run_debate_round_robin(
     state: GameState,
     provider: ActionProvider,
@@ -28,7 +42,7 @@ def run_debate_round_robin(
     """
     # Le village débat à voix haute dans le salon principal, à tour de
     # rôle, jusqu'à ce que le temps soit écoulé ou que tout le monde passe.
-    alive_ids = state.alive_ids()
+    alive_ids = speaking_order(state)
     if not alive_ids:
         return
 
@@ -69,7 +83,7 @@ def collect_votes(
     if rng is None:
         rng = random.Random()
 
-    alive_ids = state.alive_ids()
+    alive_ids = speaking_order(state)
     votes: dict[str, str] = {}
     fallback_used: list[str] = []
 

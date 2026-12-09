@@ -27,7 +27,8 @@
   --color-ash: #3a302e;
   --color-blood: #b3221b;
   --color-blood-dark: #7d1511;
-  --color-blood-light: #d13a2d;
+  --color-blood-light: #dc4a3c; /* texte : 5,1:1 sur noir, 4,7:1 sur --color-ink (WCAG AA, QUAL-07) */
+  --color-blood-hover: #d13a2d; /* fond du bouton survolé : garde le contraste du texte crème */
   --color-cream: #f7dfbd;
   --color-parchment: #e9c99d;
   --color-ember: #f2a057;
@@ -71,7 +72,7 @@
   .btn:active { transform: translateY(1px); }
   .btn:disabled { opacity: .4; cursor: not-allowed; }
   .btn-primary { background: var(--color-blood); color: var(--color-cream); box-shadow: 0 0 0 2px var(--color-blood-dark) inset; }
-  .btn-primary:hover:not(:disabled) { background: var(--color-blood-light); }
+  .btn-primary:hover:not(:disabled) { background: var(--color-blood-hover); }
   .btn-ghost { background: transparent; color: var(--color-cream); border: 1px solid rgb(247 223 189 / .35); }
   .btn-ghost:hover:not(:disabled) { background: rgb(247 223 189 / .1); }
   .field {

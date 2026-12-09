@@ -139,3 +139,43 @@ def test_known_wolf_ids_in_day_context_excludes_dead_wolves():
 
     ia_1_context = next(ctx for pid, ctx in captured_contexts if pid == "ia_1")
     assert ia_1_context["known_wolf_ids"] == []
+
+
+# --- FON-07 : rotation du premier orateur --------------------------------------
+
+def test_first_speaker_and_first_voter_rotate_each_day():
+    from engine import day as day_module
+    from engine.models import GameState, Phase, Player, Role
+
+    players = {
+        pid: Player(id=pid, pseudo=pid, is_human=(pid == "human"), role=Role.VILLAGEOIS, personality=None)
+        for pid in ("human", "ia_1", "ia_2", "ia_3")
+    }
+    firsts = []
+    for cycle in (1, 2, 3, 4):
+        state = GameState(players=players, phase=Phase.JOUR_DEBAT, cycle=cycle)
+        order = day_module.speaking_order(state)
+        assert sorted(order) == sorted(players)
+        firsts.append(order[0])
+    assert firsts[0] != "human"
+    assert len(set(firsts)) == 4
+
+
+def test_debate_follows_the_rotated_order():
+    from engine import day as day_module
+    from engine.models import GameState, Phase, Player, Role
+
+    players = {
+        pid: Player(id=pid, pseudo=pid, is_human=(pid == "human"), role=Role.VILLAGEOIS, personality=None)
+        for pid in ("human", "ia_1", "ia_2")
+    }
+    state = GameState(players=players, phase=Phase.JOUR_DEBAT, cycle=1)
+    calls = []
+
+    class Recorder:
+        def get_action(self, player_id, context):
+            calls.append(player_id)
+            return None
+
+    day_module.run_debate_round_robin(state, Recorder(), is_time_up=lambda: False)
+    assert calls == ["ia_1", "ia_2", "human"]

@@ -548,8 +548,11 @@ class GameSession:
         names = {pid: p.pseudo for pid, p in state.players.items()}
 
         def entry(e: dict) -> dict:
+            author = state.players.get(e["author"]) if e["author"] else None
             return {"author": names.get(e["author"]) if e["author"] else None,
-                    "author_id": e["author"], "text": e["text"]}
+                    "author_id": e["author"], "text": e["text"],
+                    # Marquage des messages générés par une IA (AI Act art. 50, IA-02).
+                    "is_ai": author is not None and not author.is_human}
 
         wolf_visible = me.role == Role.LOUP
 

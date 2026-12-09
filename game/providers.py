@@ -14,6 +14,7 @@ import threading
 import time
 import uuid
 
+from agents.moderation import is_blocked
 from engine.models import Phase
 
 logger = logging.getLogger(__name__)
@@ -21,6 +22,7 @@ logger = logging.getLogger(__name__)
 MAX_MESSAGE_LEN = 500
 # En dessous, un tour de parole ne laisserait pas le temps d'écrire (FON-04).
 MIN_HUMAN_TURN_S = 1.0
+BLOCKED_MESSAGE_ERROR = "Ce message ne respecte pas les règles d'usage du jeu : reformule-le sans propos haineux."
 NIGHT_PHASES = {Phase.NUIT_LOUPS.value, Phase.NUIT_SORCIERE.value}
 
 
@@ -120,6 +122,9 @@ def build_response(pending: dict, payload: dict) -> tuple[dict | None, str | Non
     """
     kind = pending["kind"]
     message = _clean_message(payload) if pending.get("allow_message") else None
+    if is_blocked(message):
+        # Refusé avant d'atteindre le salon et les fournisseurs d'IA (SEC-07).
+        return None, BLOCKED_MESSAGE_ERROR
     target = payload.get("target")
     if target is not None and not isinstance(target, str):
         # SEC-08 : une cible qui n'est pas une chaîne (liste, objet...) est refusée

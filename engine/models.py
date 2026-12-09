@@ -58,6 +58,14 @@ class GameState:
     wolf_room_log: list[dict] = field(default_factory=list)
     last_wolf_target: str | None = None
     winner: Camp | None = None
+    # Actions de nuit secrètes, par joueur : {"cycle", "type", "target"}.
+    # Seul leur auteur les retrouve dans son contexte (FON-08).
+    night_actions: dict[str, list[dict]] = field(default_factory=dict)
+
+    def record_night_action(self, player_id: str, action_type: str, target: str) -> None:
+        self.night_actions.setdefault(player_id, []).append(
+            {"cycle": self.cycle, "type": action_type, "target": target}
+        )
 
     def alive_ids(self) -> list[str]:
         return [pid for pid, p in self.players.items() if p.alive]

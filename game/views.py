@@ -4,6 +4,7 @@ from django.conf import settings
 from django.shortcuts import redirect, render
 from django.views.decorators.http import require_POST
 
+from agents.moderation import is_blocked
 from agents.provider import NARRATEUR_LABEL
 from engine.models import Role
 from engine.roster import PRENOMS
@@ -27,9 +28,25 @@ def _client_ip(request) -> str:
     return request.META.get("REMOTE_ADDR") or "inconnue"
 
 
+def _legal_context() -> dict:
+    """Identité de l'éditeur et contact, partagés par les pages légales."""
+    return {
+        "contact_email": settings.PRIVACY_CONTACT_EMAIL,
+        "publisher": settings.LEGAL_PUBLISHER,
+        "publisher_address": settings.LEGAL_PUBLISHER_ADDRESS,
+        "publication_director": settings.LEGAL_PUBLICATION_DIRECTOR,
+        "minimum_age": settings.MINIMUM_AGE,
+    }
+
+
 def privacy(request):
     """Page d'information RGPD / AI Act (statique, accessible sans partie)."""
-    return render(request, "game/privacy.html", {"contact_email": settings.PRIVACY_CONTACT_EMAIL})
+    return render(request, "game/privacy.html", _legal_context())
+
+
+def legal_notice(request):
+    """Mentions légales (LCEN, art. 1-1), accessibles sans partie."""
+    return render(request, "game/legal.html", _legal_context())
 
 
 def home(request):
@@ -40,6 +57,7 @@ def home(request):
         "can_resume": mine and session.running and not session.finished,
         "error": request.GET.get("erreur"),
         "roles": ROLE_CHOICES,
+        "minimum_age": settings.MINIMUM_AGE,
     })
 
 
@@ -50,6 +68,8 @@ def new_game(request):
         return redirect("/?erreur=pseudo")
     if pseudo.casefold() in RESERVED_PSEUDOS:
         return redirect("/?erreur=pseudo-reserve")
+    if is_blocked(pseudo):
+        return redirect("/?erreur=pseudo-refuse")
     human_role = CHOOSABLE_ROLES.get(request.POST.get("role", ""))  # absent ou « aleatoire » : tirage au sort
     ip, limit = _client_ip(request), max_games_per_ip()
     if not start_limiter.allowed(ip, limit):  # SEC-02 : limite de parties par IP et par heure

@@ -51,6 +51,19 @@ class SessionTests(SimpleTestCase):
                 self.assertTrue(all(p["role"] is None for p in others))
                 self.assertIsNone(snap["wolf_log"])
 
+    @override_settings(HUMAN_TIMEOUT_S=30)
+    def test_snapshot_marks_messages_written_by_an_ai(self):
+        """IA-02 : chaque message du fil indique s'il vient d'une IA (badge 🤖)."""
+        self.assertTrue(session.start("owner", "Alice", Role.LOUP))
+        state = session.engine.state
+        state.main_room_log.append({"author": "human", "text": "moi"})
+        state.main_room_log.append({"author": "ia_1", "text": "une IA"})
+        log = session.snapshot()["main_log"]
+        by_author = {e["author_id"]: e["is_ai"] for e in log}
+        self.assertEqual(by_author["human"], False)
+        self.assertEqual(by_author["ia_1"], True)
+        self.assertTrue(all(e["is_ai"] is False for e in log if e["author_id"] is None))
+
     def test_second_start_refused_while_running_then_allowed_after_abandon(self):
         self.assertTrue(session.start("owner", "Alice"))
         self.assertFalse(session.start("other", "Bob"))

@@ -1,10 +1,12 @@
-"""PoC FON-04 + contrôle d'origine (CORS) : messages WebSocket mal formés et origine étrangère.
+"""SEC-08 + contrôle d'origine (CORS) : messages WebSocket mal formés et origine étrangère.
 
 1. Un message JSON qui n'est pas un objet ({...}) fait planter le consumer.
 2. Une cible non hachable (liste) fait planter la validation.
 3. Une connexion depuis un autre site (en-tête Origin étranger) est-elle refusée ? (CORS / CSWSH)
 """
-import _setup  # noqa: F401
+from _commun import setup
+
+setup(FAKE_AI_DELAY_S="0.01", PHASE_PAUSE_S="0.05", HUMAN_TIMEOUT_S="2", IDLE_ABANDON_S="1")
 import asyncio
 import time
 

@@ -41,6 +41,8 @@ INSTALLED_APPS = [
     "django.contrib.messages",
     "django.contrib.staticfiles",
     "channels",
+    # Limite les tentatives de connexion à l'admin (SEC-05).
+    "axes",
     "django_tailwind_cli",
     "game",
     "monitoring",
@@ -56,7 +58,36 @@ MIDDLEWARE = [
     "django.contrib.auth.middleware.AuthenticationMiddleware",
     "django.contrib.messages.middleware.MessageMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
+    # En dernier, comme le demande django-axes.
+    "axes.middleware.AxesMiddleware",
 ]
+
+# --- Admin (SEC-05) ---
+# Adresse de l'admin : non triviale en production (DJANGO_ADMIN_URL, ex. « gestion-7f3k2/ »).
+# Sans la variable hors DEBUG, `check --deploy` le signale (config/checks.py).
+ADMIN_URL = os.environ.get("DJANGO_ADMIN_URL", "").strip("/")
+ADMIN_URL = f"{ADMIN_URL or 'admin'}/"
+
+AUTH_PASSWORD_VALIDATORS = [
+    {"NAME": "django.contrib.auth.password_validation.UserAttributeSimilarityValidator"},
+    {"NAME": "django.contrib.auth.password_validation.MinimumLengthValidator", "OPTIONS": {"min_length": 12}},
+    {"NAME": "django.contrib.auth.password_validation.CommonPasswordValidator"},
+    {"NAME": "django.contrib.auth.password_validation.NumericPasswordValidator"},
+]
+
+# django-axes : 5 échecs pour un même identifiant bloquent ce compte pendant 1 h.
+# Le blocage se fait par identifiant et non par adresse IP : derrière le proxy de
+# Render, l'adresse vue par Django n'est pas fiable et pourrait être falsifiée.
+AUTHENTICATION_BACKENDS = [
+    "axes.backends.AxesStandaloneBackend",
+    "django.contrib.auth.backends.ModelBackend",
+]
+AXES_FAILURE_LIMIT = 5
+AXES_COOLOFF_TIME = 1  # heures
+AXES_LOCKOUT_PARAMETERS = ["username"]
+AXES_RESET_ON_SUCCESS = True
+# axes.W006 conseille d'ajouter l'adresse IP : écarté volontairement (voir ci-dessus).
+SILENCED_SYSTEM_CHECKS = ["axes.W006"]
 
 ROOT_URLCONF = "config.urls"
 ASGI_APPLICATION = "config.asgi.application"
@@ -100,7 +131,7 @@ if not DEBUG:
     SECURE_HSTS_SECONDS = int(os.environ.get("SECURE_HSTS_SECONDS", "3600"))
     SECURE_HSTS_INCLUDE_SUBDOMAINS = True
     # Pas de « preload » : réservé aux domaines racines, impossible sur *.onrender.com.
-    SILENCED_SYSTEM_CHECKS = ["security.W021"]
+    SILENCED_SYSTEM_CHECKS = [*SILENCED_SYSTEM_CHECKS, "security.W021"]
 
 # Un seul process => couche de canaux en mémoire (pas de Redis).
 CHANNEL_LAYERS = {"default": {"BACKEND": "channels.layers.InMemoryChannelLayer"}}

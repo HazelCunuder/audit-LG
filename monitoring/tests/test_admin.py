@@ -3,7 +3,7 @@ from io import StringIO
 from unittest import mock
 
 from django.contrib.auth import get_user_model
-from django.core.management import call_command
+from django.core.management import CommandError, call_command
 from django.test import TestCase
 
 from monitoring.models import Game, RoundCost
@@ -45,14 +45,40 @@ class EnsureAdminCommandTests(TestCase):
             call_command("ensure_admin", stdout=StringIO())
 
     def test_creates_the_superuser_once(self):
-        env = {"DJANGO_SUPERUSER_USERNAME": "boss", "DJANGO_SUPERUSER_PASSWORD": "secret"}
+        env = {"DJANGO_SUPERUSER_USERNAME": "boss", "DJANGO_SUPERUSER_PASSWORD": "Lune-rousse-1789!"}
         self._run(env)
         self._run(env)  # deuxième build : rien ne change
         user = get_user_model().objects.get(username="boss")
         self.assertTrue(user.is_superuser)
-        self.assertTrue(user.check_password("secret"))
+        self.assertTrue(user.check_password("Lune-rousse-1789!"))
+
+    def test_weak_password_fails_the_build(self):
+        # SEC-05 : « 1 » était accepté ; le build doit maintenant échouer sans créer le compte.
+        for weak in ("1", "secret", "password1234", "123456789012"):
+            with self.subTest(weak=weak), self.assertRaises(CommandError):
+                self._run({"DJANGO_SUPERUSER_USERNAME": "boss", "DJANGO_SUPERUSER_PASSWORD": weak})
+        self.assertFalse(get_user_model().objects.exists())
 
     def test_does_nothing_without_credentials(self):
         with mock.patch.dict(os.environ, {}, clear=True):
             call_command("ensure_admin", stdout=StringIO())
         self.assertFalse(get_user_model().objects.exists())
+
+
+class AdminLoginLockoutTests(TestCase):
+    """SEC-05 : 5 échecs bloquent le compte, même avec le bon mot de passe ensuite."""
+
+    def test_account_is_locked_after_five_failures(self):
+        get_user_model().objects.create_superuser("boss", "", "Lune-rousse-1789!")
+        for i in range(5):
+            self.client.post("/admin/login/", {"username": "boss", "password": f"essai{i}"})
+        response = self.client.post("/admin/login/", {"username": "boss", "password": "Lune-rousse-1789!"})
+        self.assertEqual(response.status_code, 429)
+        self.assertEqual(self.client.get("/admin/").status_code, 302)  # toujours pas connecté
+
+    def test_a_few_failures_then_success_is_allowed(self):
+        get_user_model().objects.create_superuser("boss", "", "Lune-rousse-1789!")
+        for i in range(3):
+            self.client.post("/admin/login/", {"username": "boss", "password": f"essai{i}"})
+        self.client.post("/admin/login/", {"username": "boss", "password": "Lune-rousse-1789!"})
+        self.assertEqual(self.client.get("/admin/").status_code, 200)

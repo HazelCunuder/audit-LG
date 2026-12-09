@@ -50,6 +50,22 @@ def test_check_deploy_has_no_security_warning():
         [sys.executable, "manage.py", "check", "--deploy", "--fail-level", "WARNING"],
         cwd=ROOT, capture_output=True, text=True,
         env={**{k: v for k, v in os.environ.items() if not k.startswith("DJANGO_")},
-             "DJANGO_DEBUG": "0", "DJANGO_SECRET_KEY": "cle-longue-et-aleatoire-" + "k3Yq9" * 10},
+             "DJANGO_DEBUG": "0", "DJANGO_SECRET_KEY": "cle-longue-et-aleatoire-" + "k3Yq9" * 10,
+             "DJANGO_ADMIN_URL": "gestion-test"},
     )
     assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_check_deploy_flags_the_default_admin_url():
+    result = subprocess.run(
+        [sys.executable, "manage.py", "check", "--deploy"],
+        cwd=ROOT, capture_output=True, text=True,
+        env={**{k: v for k, v in os.environ.items() if not k.startswith("DJANGO_")},
+             "DJANGO_DEBUG": "0", "DJANGO_SECRET_KEY": "cle-longue-et-aleatoire-" + "k3Yq9" * 10},
+    )
+    assert "config.W001" in result.stdout + result.stderr
+
+
+def test_admin_url_comes_from_the_environment():
+    result = run_settings("print(settings.ADMIN_URL)", DJANGO_DEBUG="1", DJANGO_ADMIN_URL="/gestion-7f3k2/")
+    assert result.stdout.strip() == "gestion-7f3k2/"

@@ -86,6 +86,8 @@ python manage.py createsuperuser   # en local
 
 Sur Render (pas de shell sur l'offre gratuite), renseigner `DJANGO_SUPERUSER_USERNAME` et `DJANGO_SUPERUSER_PASSWORD` dans le dashboard : le compte est créé au build suivant.
 
+Exploitation en production (adresse de l'admin, coupe-circuit IA, export de la base avant son expiration à 30 jours) : voir [`docs/exploitation.md`](docs/exploitation.md).
+
 ## Tests
 
 ```bash

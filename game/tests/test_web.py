@@ -163,6 +163,18 @@ class PrivacyPageTests(SimpleTestCase):
         self.assertContains(resp, "/confidentialite/")
         self.assertContains(resp, "en savoir plus sur la confidentialité et l'usage des données")
 
+    def test_privacy_page_matches_what_the_code_does(self):
+        """RGPD-01 : la page décrivait une application sans base de données,
+        OpenRouter en fournisseur principal et un rôle jamais transmis."""
+        body = Client().get("/confidentialite/").content.decode()
+        self.assertNotIn("pas de base de données", body)
+        self.assertIn("base de données", body)
+        # Groq est appelé en premier, OpenRouter seulement en repli (game/providers.py).
+        self.assertLess(body.index("Groq"), body.index("OpenRouter"))
+        self.assertNotIn("Ne leur sont pas transmis :</em> ton rôle", body)
+        self.assertNotIn("quitter la page", body)
+        self.assertNotIn("4 novembre 2026", body)
+
 
 class SelfHostedFontsTests(SimpleTestCase):
     def test_pages_do_not_call_google_fonts(self):

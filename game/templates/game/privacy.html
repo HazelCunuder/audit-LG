@@ -5,13 +5,13 @@
   <header class="mb-6 text-center">
     <a href="{% url 'home' %}" class="logo-text text-4xl">Loups-Garous</a>
     <h1 class="mt-4 font-display text-3xl text-cream">Confidentialité et usage des données</h1>
-    <p class="mt-1 text-sm text-parchment/70">RGPD et règlement européen sur l'IA (AI Act) · dernière mise à jour : 4 novembre 2026</p>
+    <p class="mt-1 text-sm text-parchment/70">RGPD et règlement européen sur l'IA (AI Act) · dernière mise à jour : 9 décembre 2026</p>
   </header>
 
   <section class="panel mb-4 p-5">
     <h2 class="mb-2 font-display text-xl text-ember">En bref</h2>
     <ul class="list-disc space-y-1 pl-5 text-parchment/90">
-      <li>Pas de compte, pas d'e-mail, pas de base de données : ta partie vit <strong>en mémoire</strong> sur le serveur.</li>
+      <li>Pas de compte, pas d'e-mail : ta partie vit <strong>en mémoire</strong> sur le serveur. Une base de données garde seulement des compteurs de coût anonymes (aucun pseudo, aucun message).</li>
       <li>Ton <strong>pseudo</strong> et les <strong>messages que tu écris</strong> sont envoyés à des fournisseurs d'IA tiers pour que les IA puissent te répondre.</li>
       <li>Seuls deux cookies <strong>techniques</strong> sont utilisés : ni publicité, ni mesure d'audience.</li>
       <li><strong>N'écris aucune donnée personnelle</strong> (nom, adresse, numéro, données sensibles…) dans ton pseudo ou le chat.</li>
@@ -32,6 +32,7 @@
       <li><strong>Tes messages</strong> dans le chat du village (et celui des loups si tu es loup).</li>
       <li><strong>Tes actions de jeu</strong> : votes, cibles, potions. Ton rôle est tiré au sort par le serveur.</li>
       <li><strong>Un identifiant de session aléatoire</strong>, stocké dans un cookie, qui permet de te reconnaître comme le joueur de la partie en cours.</li>
+      <li><strong>Compteurs de coût</strong>, enregistrés dans une base de données : un identifiant de partie (date, heure et code aléatoire), l'heure de début et, pour chaque manche, le nombre d'appels aux IA et de jetons consommés. Ils ne contiennent ni ton pseudo, ni tes messages, ni ton rôle, ni ton adresse IP.</li>
       <li><strong>Données techniques de connexion</strong> (adresse IP, navigateur) : elles transitent par l'hébergeur et ses journaux serveur, comme pour tout site web. L'application ne les enregistre pas.</li>
     </ul>
     <p class="mt-2 text-parchment/90">Nous n'utilisons <strong>aucun</strong> outil de publicité, de pistage, d'analyse d'audience ni de profilage.</p>
@@ -45,7 +46,7 @@
   <section class="panel mb-4 p-5">
     <h2 class="mb-2 font-display text-xl text-ember">4. Qui reçoit tes données ?</h2>
     <ul class="list-disc space-y-2 pl-5 text-parchment/90">
-      <li><strong>Fournisseurs d'IA : OpenRouter</strong>, qui transmet la requête à des modèles de langage tiers, et <strong>Groq</strong> en solution de repli si OpenRouter est indisponible. À chaque tour d'une IA, le serveur leur envoie : les consignes de son personnage, la liste des joueurs vivants (dont <strong>ton pseudo</strong>), l'historique des messages auxquels cette IA a accès (dont <strong>les tiens</strong>) et la phase de jeu. <em>Ne leur sont pas transmis :</em> ton rôle, ton adresse IP, ton cookie.</li>
+      <li><strong>Fournisseurs d'IA : Groq</strong>, qui fait tourner des modèles de langage sur ses propres serveurs, puis <strong>OpenRouter</strong> en solution de repli quand les modèles de Groq ne répondent plus : OpenRouter transmet alors la requête à des modèles de langage tiers. À chaque tour d'une IA, le serveur leur envoie : les consignes de son personnage, la liste des joueurs vivants (dont <strong>ton pseudo</strong>), l'historique des messages auxquels cette IA a accès (dont <strong>les tiens</strong>) et la phase de jeu. Ton <strong>rôle</strong> leur est transmis dans deux cas : si tu es loup (tes alliés loups IA le connaissent), et après ta mort (le rôle des morts est révélé à tout le village). <em>Ne leur sont jamais transmis :</em> ton adresse IP, ton cookie.</li>
       <li><strong>Hébergeur de l'application : Render</strong> (service d'hébergement cloud).</li>
     </ul>
     <p class="mt-2 text-parchment/90">Les polices de caractères sont hébergées par l'application elle-même : ton navigateur ne contacte aucun service tiers (comme Google Fonts) pour afficher le site.</p>
@@ -55,7 +56,8 @@
   <section class="panel mb-4 p-5">
     <h2 class="mb-2 font-display text-xl text-ember">5. Combien de temps ?</h2>
     <ul class="list-disc space-y-1 pl-5 text-parchment/90">
-      <li><strong>Sur le serveur de l'application</strong> : en mémoire uniquement, jusqu'à ce qu'une nouvelle partie soit lancée ou que le serveur redémarre. Aucune sauvegarde, aucun historique archivé.</li>
+      <li><strong>Sur le serveur de l'application</strong> : ta partie (pseudo, messages, actions) reste en mémoire uniquement, jusqu'à ce qu'une nouvelle partie soit lancée ou que le serveur redémarre. Elle n'est ni sauvegardée ni archivée.</li>
+      <li><strong>Compteurs de coût</strong> : conservés dans la base de données pour suivre la dépense en IA du projet. Ils ne permettent pas de t'identifier.</li>
       <li><strong>Cookies</strong> : voir ci-dessous.</li>
       <li><strong>Chez les prestataires</strong> (IA, hébergeur) : selon leurs politiques, que nous ne maîtrisons pas.</li>
     </ul>
@@ -72,7 +74,7 @@
 
   <section class="panel mb-4 p-5">
     <h2 class="mb-2 font-display text-xl text-ember">7. Tes droits</h2>
-    <p class="text-parchment/90">Tu peux demander l'accès, la rectification, l'effacement, la limitation, la portabilité de tes données et t'opposer à leur traitement (art. 15 à 21 du RGPD). Comme aucun compte n'existe et que ta partie n'est pas conservée, le plus simple pour effacer tes données de l'application est de lancer une nouvelle partie, de quitter la page ou de supprimer tes cookies. Pour les données détenues par les prestataires, adresse-toi à eux. Si tu estimes que tes droits ne sont pas respectés, tu peux saisir la <a class="text-ember underline" href="https://www.cnil.fr" rel="noopener noreferrer">CNIL</a>.</p>
+    <p class="text-parchment/90">Tu peux demander l'accès, la rectification, l'effacement, la limitation, la portabilité de tes données et t'opposer à leur traitement (art. 15 à 21 du RGPD). Comme aucun compte n'existe et que ta partie n'est pas conservée, le moyen d'effacer tes données de l'application est de lancer une nouvelle partie : elle remplace la précédente en mémoire. Supprimer tes cookies te déconnecte de ta partie, mais ne l'efface pas du serveur. Pour les données détenues par les prestataires, adresse-toi à eux. Si tu estimes que tes droits ne sont pas respectés, tu peux saisir la <a class="text-ember underline" href="https://www.cnil.fr" rel="noopener noreferrer">CNIL</a>.</p>
   </section>
 
   <section class="panel mb-4 border-blood p-5">
@@ -80,7 +82,7 @@
     <ul class="list-disc space-y-2 pl-5 text-parchment/90">
       <li><strong>Tu sais toujours que tu joues avec des IA.</strong> Les 5 autres joueurs sont des systèmes d'IA : une bannière l'indique avant et pendant la partie, et chacun est marqué « (IA) » dans la liste des joueurs (obligation de transparence de l'article 50 du règlement (UE) 2024/1689).</li>
       <li><strong>Leurs messages sont générés automatiquement</strong> par des modèles de langage. Ils peuvent être faux, incohérents ou étranges. Dans le jeu, certaines IA mentent ou bluffent volontairement : cela fait partie des règles du Loup-Garou.</li>
-      <li><strong>Les modèles viennent de tiers</strong> (via OpenRouter ou Groq). Nous ne les entraînons pas et n'utilisons pas tes messages pour entraîner un modèle.</li>
+      <li><strong>Les modèles viennent de tiers</strong> (via Groq ou OpenRouter). Nous ne les entraînons pas et n'utilisons pas tes messages pour entraîner un modèle.</li>
       <li><strong>Le moteur de jeu garde la main</strong> : une IA ne fait que proposer une action ; le serveur la valide selon les règles avant de l'appliquer. Si une IA ne répond pas ou répond de façon invalide, un comportement de repli automatique prend le relais.</li>
       <li><strong>Niveau de risque</strong> : il s'agit d'un jeu de divertissement. À notre connaissance, il n'entre dans aucun des cas d'usage à haut risque du règlement (ni emploi, éducation, crédit ou services essentiels), n'utilise ni biométrie ni reconnaissance des émotions, et ne relève d'aucune pratique interdite. Seules les obligations de transparence s'appliquent.</li>
     </ul>

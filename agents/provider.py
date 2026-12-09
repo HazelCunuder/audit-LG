@@ -65,6 +65,11 @@ def _normalize(text: str) -> str:
     return " ".join("".join(c for c in decomposed if not unicodedata.combining(c)).split())
 
 
+def _bare(text: str) -> str:
+    """Texte sans casse, accents ni ponctuation, pour comparer une cible à un pseudo (FON-03)."""
+    return " ".join(re.sub(r"[^\w\s-]", " ", _normalize(text)).split())
+
+
 def leaks_wolf_secret(message: str | None) -> bool:
     """Le message public d'un loup trahit-il le salon ou la nuit des loups ? (FON-02)"""
     if not message:
@@ -332,6 +337,9 @@ class AIActionProvider:
         lines += self._night_action_lines(context)
         lines += self._wolf_target_lines(context, pseudo_lookup)
         lines.append(self._scene_line(context, pseudo_lookup))
+        if context.get("previous_error"):
+            # FON-03 : relance après une réponse refusée par le moteur.
+            lines.append(f"Ta réponse précédente n'a pas été retenue : {context['previous_error']} Réponds de nouveau.")
         lines.append(self._instructions_line(context, alive_players))
 
         return "\n".join(lines)
@@ -354,6 +362,38 @@ class AIActionProvider:
             message = re.sub(rf"\b{re.escape(player['id'])}\b", player["pseudo"], message)
         return {**response, "message": message}
 
+    def _resolve_target(self, response: dict, context: dict, player_id: str) -> dict:
+        """Ramène la cible à l'identifiant attendu par le moteur (FON-03).
+
+        Malgré la consigne, un modèle écrit parfois « Sarah », « ia_2 (Sarah) »
+        ou « ia_2. » au lieu de « ia_2 ». Seules ces écritures sont reconnues :
+        la cible entière, ponctuation, casse et accents mis à part, doit être
+        l'identifiant d'un joueur vivant, son pseudo, ou les deux ensemble pour
+        le même joueur. On la remplace alors par l'identifiant, sans appel en
+        plus. Tout le reste (« pas Sarah », « ia_2 (Paul) », « Sarah ou
+        Hélène ») est laissé tel quel : deviner risquerait de compter un vote
+        contre la mauvaise personne. Le moteur le refuse et relance le vote en
+        expliquant l'erreur. La légalité (mort, soi-même, loup visant un
+        loup…) reste vérifiée par le moteur.
+        """
+        action = response.get("action")
+        target = action.get("target") if isinstance(action, dict) else None
+        players = context.get("alive_players", [])
+        if not isinstance(target, str) or any(p["id"] == target for p in players):
+            return response
+        wanted = _bare(target)
+        matches = set()
+        for p in players:
+            pid, pseudo = _bare(p["id"]), _bare(p["pseudo"])
+            if wanted and wanted in {pid, pseudo, f"{pid} {pseudo}", f"{pseudo} {pid}"}:
+                matches.add(p["id"])
+        if len(matches) != 1:
+            return response
+        resolved = matches.pop()
+        logger.warning("Cible « %s » de %s ramenée à l'identifiant %s",
+                       target[:40], self._player_names.get(player_id, player_id), resolved)
+        return {**response, "action": {**action, "target": resolved}}
+
     def get_action(self, player_id: str, context: dict) -> dict | None:
         try:
             system_prompt = self._system_prompts[player_id]
@@ -371,6 +411,7 @@ class AIActionProvider:
                     logger.warning("Message public du loup IA %s de nouveau refusé : tour sans message",
                                    self._player_names.get(player_id, player_id))
                     response = {**response, "message": None}
+            response = self._resolve_target(response, context, player_id)
             return self._replace_ids_in_message(response, context)
         except (OpenRouterError, ResponseParseError):
             # Les deux échecs attendus : l'API n'a rien rendu d'exploitable,

@@ -1,3 +1,5 @@
+import pytest
+
 from agents.client import OpenRouterError
 from agents.provider import AIActionProvider
 from engine.models import Role
@@ -316,3 +318,58 @@ def test_no_allowed_action_says_action_must_be_null():
     content = client.calls[0]["user_content"]
     assert 'Aucune action à jouer ce tour-ci : "action" doit valoir null.' in content
     assert "[]" not in content
+
+
+# --- FON-03 : cible ramenée à l'identifiant, raison du refus transmise -----
+
+
+_PLAYERS = [{"id": "human", "pseudo": "Camille"}, {"id": "ia_1", "pseudo": "Fatima"},
+            {"id": "ia_2", "pseudo": "Sarah"}, {"id": "ia_10", "pseudo": "Hélène"}]
+
+
+def _vote_with_target(target, context_extra=None):
+    reply = '{"message": null, "action": {"type": "day_vote", "target": %s}}' % (
+        "null" if target is None else '"' + target + '"')
+    client = FakeClient([reply])
+    provider = AIActionProvider(client, {"ia_1": "Fatima"}, {"ia_1": Role.VILLAGEOIS}, {"ia_1": "stratege"})
+    context = {"phase": "jour_vote", "alive_players": _PLAYERS, "main_room_log": [], "self_role": "villageois",
+               "legal_action_types": ["day_vote"], **(context_extra or {})}
+    return provider.get_action("ia_1", context), client
+
+
+@pytest.mark.parametrize(("target", "expected"), [
+    ("ia_2", "ia_2"),
+    ("Sarah", "ia_2"),
+    ("sarah", "ia_2"),
+    ("Helene", "ia_10"),          # accents oubliés
+    ("ia_2 (Sarah)", "ia_2"),
+    ("Sarah (ia_2)", "ia_2"),
+    ("ia_2.", "ia_2"),
+    ("« Sarah »", "ia_2"),
+    ("human (Camille)", "human"),
+    ("ia_10", "ia_10"),           # ia_1 n'est pas reconnu dans ia_10
+    ("Camille", "human"),
+    # Laissés au moteur, qui refuse et relance : deviner risquerait un vote contre le mauvais joueur.
+    ("pas Sarah", "pas Sarah"),
+    ("Je vote Sarah", "Je vote Sarah"),
+    ("ia_2 (Paul)", "ia_2 (Paul)"),   # incohérent
+    ("ia_2 (Fatima)", "ia_2 (Fatima)"),
+    ("Sarah ou Hélène", "Sarah ou Hélène"),
+    ("Paul", "Paul"),
+    ("...", "..."),
+    (None, None),
+])
+def test_target_is_brought_back_to_the_player_id(target, expected):
+    result, _ = _vote_with_target(target)
+    assert result["action"]["target"] == expected
+
+
+def test_previous_error_is_shown_to_the_agent_on_retry():
+    _, client = _vote_with_target("ia_2", {"previous_error": "« Paul » n'est l'identifiant d'aucun autre joueur vivant."})
+    assert ("Ta réponse précédente n'a pas été retenue : « Paul » n'est l'identifiant d'aucun autre joueur vivant. "
+            "Réponds de nouveau.") in client.calls[0]["user_content"]
+
+
+def test_no_previous_error_line_on_a_first_attempt():
+    _, client = _vote_with_target("ia_2")
+    assert "précédente" not in client.calls[0]["user_content"]

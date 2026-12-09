@@ -27,12 +27,16 @@ for s in range(300):
 print("[FON-06] personnalités observées par prénom sur 300 parties :", {k: sorted(v) for k, v in seen.items()})
 
 # 4. Vote : relance si réponse invalide ? (FON-03)
-from engine.provider import request_with_retry
+from engine.day import collect_votes
+from engine.models import Phase
 class P:
     n = 0
     def get_action(self, pid, ctx): P.n += 1; return {"message": None, "action": {"type": "day_vote", "target": "Sarah"}}
-request_with_retry(P(), "ia_1", {}, attempts=2)
-print(f"[FON-03] réponse présente mais cible invalide : {P.n} appel(s), pas de relance")
+st = new_game("x", rng=random.Random(0)); st.phase = Phase.JOUR_VOTE
+collect_votes(st, P(), rng=random.Random(0))
+per_voter = P.n / len(st.alive_ids())
+print(f"[FON-03] réponse présente mais cible invalide : {per_voter:.0f} appel(s) par votant, "
+      + ("pas de relance" if per_voter == 1 else "relance avec la raison du refus"))
 
 # 5. Client OpenRouter appelé sans clé (COUT-05)
 from agents.client import OpenRouterClient

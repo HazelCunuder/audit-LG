@@ -20,6 +20,51 @@ Ce document complète [`RAPPORT_AUDIT.md`](RAPPORT_AUDIT.md) et [`REPARTITION_TA
 
 Les commits sont listés du plus récent au plus ancien. Chaque entrée reprend le message de commit, puis le détail.
 
+### `fix(FON-03): retry invalid votes with the reason and map pseudos to player ids`
+
+**Problème.** Le vote n'était relancé que si la réponse était absente. Une IA qui votait « Sarah » au lieu de « ia_2 » (erreur déjà observée en jeu, d'où la consigne insistante du prompt) voyait son vote remplacé par un tirage au sort, sans seconde chance. La preuve montrait 6 votes sur 6 tirés au sort. Un vote au hasard fausse la partie : il peut éliminer un innocent que personne n'accusait.
+
+**Changements.**
+
+| Zone | Fichiers | Changement |
+|---|---|---|
+| Cible ramenée à l'identifiant | `agents/provider.py` | Seules quelques écritures sont reconnues : la cible entière, ponctuation, casse et accents mis à part, doit être l'identifiant d'un joueur vivant, son pseudo, ou les deux pour le même joueur (« Sarah », « sarah », « Helene », « « Sarah » », « ia_2 (Sarah) », « ia_2. »). Elle est alors remplacée par l'identifiant, sans appel en plus. Tout le reste (« pas Sarah », « Je vote Sarah », « ia_2 (Paul) », « Sarah ou Hélène ») est laissé au moteur, qui refuse et relance : deviner risquerait de compter un vote contre la mauvaise personne. S'applique à toutes les actions des IA (vote, victime des loups, potions). Chaque correction est journalisée en avertissement. |
+| Relance du vote invalide | `engine/provider.py`, `engine/day.py` | `request_with_retry` accepte une fonction `error_for` : une réponse présente mais inutilisable est redemandée une fois, avec la raison du refus dans le contexte (`previous_error`). Pour le vote, `vote_error` explique le refus en français : personne désigné, vote contre soi-même, identifiant inconnu ou joueur mort. La règle reste celle de `validated_target`. La cible écrite par le modèle n'est recopiée dans la raison que si c'est un nom court (30 caractères au plus, sans ponctuation). Un texte libre n'est jamais renvoyé à l'IA hors des balises `<message>`, où il ressemblerait à une consigne. |
+| Prompt de relance | `agents/provider.py` | À la relance, l'IA lit « Ta réponse précédente n'a pas été retenue : … Réponds de nouveau. », avant la consigne habituelle sur les identifiants. |
+| Preuve | `audit/preuves/scripts/verifications_complementaires.py` | Le contrôle FON-03 passe par `collect_votes`, le vrai chemin du vote, et mesure le nombre d'appels au lieu d'afficher un texte fixe. |
+
+**Relecture.** La première version reconnaissait un pseudo n'importe où dans la cible : « pas Sarah » serait devenu un vote contre Sarah, et « ia_2 (Paul) » aurait été accepté comme ia_2. Elle recopiait aussi jusqu'à 40 caractères de texte libre du modèle dans le prompt de relance. Les deux points sont corrigés.
+
+**Pourquoi le moteur reste strict.** La conversion pseudo → identifiant est faite dans l'adaptateur IA, qui traduit déjà la sortie du modèle (identifiants remplacés par les pseudos dans les messages, filtre anti-fuite). Le moteur continue de n'accepter que des identifiants valides : « l'IA propose, le moteur valide ».
+
+**Cohérence avec le jeu.**
+- Les pseudos sont uniques : l'humain ne peut pas prendre un prénom d'IA (`RESERVED_PSEUDOS`).
+- Le nombre de tentatives ne change pas : 2 par votant. Un appel de plus n'a lieu que si le premier vote est invalide, là où l'ancien code tirait le vote au sort.
+- Un humain ne peut envoyer une cible invalide qu'en forgeant une trame : sa relance, sur la même clé, est sautée comme avant, sans seconde attente.
+- La nuit, il n'y a pas de relance supplémentaire. Les loups ont déjà 3 tours de concertation, et la sorcière garde un seul appel par potion. Elles profitent quand même de la conversion pseudo → identifiant.
+
+**Tests.**
+- 363 tests `pytest` et 108 tests Django, tous verts.
+- Nouveaux tests :
+  - relance avec la raison du refus, contexte d'origine non modifié ;
+  - réponse absente relancée sans raison ;
+  - vote corrigé à la relance compté normalement ;
+  - deux votes invalides, puis tirage au sort comme avant ;
+  - raison du refus pour chaque cas (soi-même, inconnu, mort, abstention, mauvais type d'action) ;
+  - conversion des cibles (pseudo, casse, accents, guillemets, identifiant décoré, `ia_1` non reconnu dans `ia_10`) ;
+  - cibles laissées au moteur : négation, phrase, identifiant et pseudo incohérents, cible ambiguë ou inconnue ;
+  - texte libre du modèle jamais recopié dans la raison du refus ;
+  - ligne de relance affichée seulement à la relance.
+- Preuves :
+  - `agents_sorties_non_controlees.py` : `[FAILLE CONFIRMÉE]` devient `[non reproduit]` ;
+  - `verifications_complementaires.py` : « 1 appel, pas de relance » devient « 2 appels par votant, relance avec la raison du refus ».
+- Aucun appel LLM réel : la conversion et la relance se testent sans réseau.
+
+**Limites connues.**
+- La ligne IA-01 de `agents_sorties_non_controlees.py` montre encore 6 votes sur 6 tirés au sort : son fournisseur scripté renvoie « Sarah » à chaque appel et ne passe pas par l'adaptateur IA. C'est voulu : il vérifie l'annonce des votes par défaut (IA-01), pas la conversion.
+- Une IA qui se trompe deux fois de suite voit son vote tiré au sort, comme avant.
+- Au pire, un vote d'IA coûte 4 appels : 2 tentatives, chacune avec la relance anti-fuite des loups (FON-02). C'était déjà le maximum avant ce correctif.
+
 ### `fix(FON-05): ask providers for JSON mode and extract the answer from surrounding text`
 
 **Problème.** L'analyse des réponses exigeait du JSON pur. Une réponse valide entourée d'un bloc ```` ```json ````, précédée d'un raisonnement `<think>…</think>` ou d'une phrase (« Voici ma réponse : ») était rejetée en bloc. L'appel était payé et le tour perdu ; pour un vote, l'appel était relancé, donc payé deux fois.

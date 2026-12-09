@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import random
+import re
 from collections import Counter
 from typing import Callable
 
@@ -106,6 +107,30 @@ def run_debate_round_robin(
         state.debate_round = 0
 
 
+_SHORT_NAME = re.compile(r"[\w-]+( [\w-]+)?", re.UNICODE)
+
+
+def vote_error(state: GameState, player_id: str, response: dict) -> str | None:
+    """Pourquoi cette réponse ne donne pas de vote valide, dit au votant ; None si le vote est valide (FON-03).
+
+    La règle reste celle de validated_target : cette fonction ne fait que
+    l'expliquer, pour que le votant puisse corriger sa réponse à la relance.
+    """
+    if validated_target(state, player_id, response, ActionType.DAY_VOTE) is not None:
+        return None
+    action = response.get("action") or {}
+    target = action.get("target")
+    if action.get("type") != ActionType.DAY_VOTE.value or not target:
+        return f"tu n'as désigné personne, or le vote est obligatoire (action « {ActionType.DAY_VOTE.value} »)."
+    if target == player_id:
+        return "tu ne peux pas voter contre toi-même."
+    # La cible vient du modèle : on ne la recopie dans le prompt que si c'est un
+    # nom court, pour ne pas renvoyer à l'IA un texte qui ressemble à une consigne.
+    if isinstance(target, str) and len(target) <= 30 and _SHORT_NAME.fullmatch(target):
+        return f"« {target} » n'est l'identifiant d'aucun autre joueur vivant."
+    return "ta cible n'est l'identifiant d'aucun autre joueur vivant."
+
+
 def collect_votes(
     state: GameState,
     provider: ActionProvider,
@@ -114,7 +139,8 @@ def collect_votes(
     """Recueille un vote obligatoire auprès de chaque joueur vivant.
 
     Chaque joueur a droit à une relance (attempts=2) puisque le vote est
-    obligatoire. Faute de vote valide, pick_vote_fallback en attribue un
+    obligatoire : réponse absente, ou vote invalide avec la raison du refus
+    (FON-03). Faute de vote valide, pick_vote_fallback en attribue un
     d'office et le votant est enregistré dans fallback_used : le vote
     reste obligatoire dans tous les cas.
     """
@@ -130,7 +156,10 @@ def collect_votes(
     for player_id in alive_ids:
         player = state.get(player_id)
         context = build_context(state, player, [ActionType.DAY_VOTE.value])
-        response = request_with_retry(provider, player_id, context, attempts=2)
+        response = request_with_retry(
+            provider, player_id, context, attempts=2,
+            error_for=lambda r, pid=player_id: vote_error(state, pid, r),
+        )
 
         target = validated_target(state, player_id, response, ActionType.DAY_VOTE)
         if target is None:

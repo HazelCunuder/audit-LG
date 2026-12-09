@@ -79,8 +79,15 @@ class GameEngine:
 
         # Comme autour d'une vraie table, les votes sont publics : tout le monde
         # (IA comprises, via le salon principal) peut s'en servir les jours suivants.
+        # Un vote attribué d'office par le moteur (pas de réponse valide) est
+        # signalé : sans cette mention, un tirage au sort passait pour une
+        # décision du joueur, et les IA s'en servaient comme indice (IA-01).
         pseudo = lambda pid: state.players[pid].pseudo
-        ballots = ", ".join(f"{pseudo(voter)} → {pseudo(target)}" for voter, target in votes.items())
+        by_default = set(fallback_used)
+        ballots = ", ".join(
+            f"{pseudo(voter)} → {pseudo(target)}" + (" (vote par défaut)" if voter in by_default else "")
+            for voter, target in votes.items()
+        )
         state.main_room_log.append({"author": None, "text": f"🗳️ Votes : {ballots}."})
 
         if eliminated is not None:

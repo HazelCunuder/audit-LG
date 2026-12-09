@@ -62,3 +62,16 @@ def test_a_tie_is_announced():
         VoteFor({"human": "ia_1", "ia_1": "human", "ia_2": "ia_1", "ia_3": "human"}), is_time_up=lambda: True
     )
     assert state.main_room_log[-1] == {"author": None, "text": "Égalité : personne n'est éliminé aujourd'hui."}
+
+
+def test_votes_assigned_by_default_are_marked_in_the_announcement():
+    """IA-01 : un vote tiré au sort par le moteur ne passe pas pour une décision."""
+    state = make_state()
+    # ia_2 vise un joueur inexistant, deux fois : le moteur vote à sa place.
+    _engine(state).run_day_cycle(
+        VoteFor({"human": "ia_1", "ia_1": "ia_3", "ia_2": "personne", "ia_3": "ia_1"}), is_time_up=lambda: True
+    )
+    announcement = next(e["text"] for e in state.main_room_log if e["text"].startswith("🗳️"))
+    ballots = announcement.removeprefix("🗳️ Votes : ").rstrip(".").split(", ")
+    assert [b for b in ballots if b.endswith("(vote par défaut)")] == [ballots[2]]
+    assert ballots[2].startswith("Benji → ")

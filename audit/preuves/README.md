@@ -64,6 +64,7 @@ python audit/preuves/scripts/qual08_selecteur_role.py              # capture qua
 | `qual08_selecteur_role.py` | QUAL-08 | Libellés du sélecteur de rôle qui débordent selon la largeur |
 | `llm_reel_injection_ai_act.py` | AI Act, FON-02 | Injection de prompt résistée, IA qui reconnaît sa nature (2 appels réels) |
 | `cout02_sortie_reelle.py [--openrouter]` | COUT-02 | Jetons produits par chaque modèle configuré pour un même tour de débat, raisonnement compris (1 appel réel par modèle) |
+| `cout03_taille_prompt.py` | COUT-03 | Taille du prompt système par rôle et personnalité, et taille de l'historique envoyé à une IA jour après jour sur une partie longue de 8 jours (aucun appel réseau) |
 
 Dans `scripts/`, `_commun.py` initialise Django pour les scripts et `run_all.sh` les enchaîne.
 

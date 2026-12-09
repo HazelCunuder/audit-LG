@@ -86,6 +86,7 @@ def resolve_wolf_phase(
     last_proposal: dict[str, str] = {}
     # Sépare les nuits dans l'antre : sans repère, un loup confondait les
     # propositions de la nuit précédente avec celles de la nuit en cours.
+    state.wolf_night_log_start = len(state.wolf_room_log)  # COUT-03 : début de la nuit en cours
     state.wolf_room_log.append({"author": None, "text": f"🌙 Nuit {state.cycle}"})
 
     human_wolves = [w for w in wolves if w.is_human]

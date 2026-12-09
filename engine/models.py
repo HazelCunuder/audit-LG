@@ -71,6 +71,10 @@ class GameState:
     # de l'humain. Sert à l'affichage (« tour 1/2 ») et à la consigne du joueur.
     debate_round: int = 0
     debate_max_rounds: int = 0
+    # Fenêtre d'historique (COUT-03) : position, dans main_room_log, de chaque
+    # lever du jour, et dans wolf_room_log, du début de la nuit des loups en cours.
+    day_log_starts: list[int] = field(default_factory=list)
+    wolf_night_log_start: int = 0
 
     def record_night_action(self, player_id: str, action_type: str, target: str) -> None:
         self.night_actions.setdefault(player_id, []).append(

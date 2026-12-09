@@ -20,7 +20,64 @@ Ce document complète [`RAPPORT_AUDIT.md`](RAPPORT_AUDIT.md) et [`REPARTITION_TA
 
 Les commits sont listés du plus récent au plus ancien. Chaque entrée reprend le message de commit, puis le détail.
 
-### `fix(FON-02): keep the wolves' den out of AI day prompts and filter wolf leaks`
+### `fix(COUT-03): window the AI history and condense the system prompt`
+
+**Problème.** Chaque appel à une IA renvoyait toute la partie depuis le début, plus un prompt système d'environ 1 100 jetons. Sur une partie longue, l'historique grossissait d'environ 530 jetons par jour de débat. Depuis COUT-01, les parties durent 2 à 3 manches : le prompt système, renvoyé à l'identique à chaque appel, représentait 75 % des jetons envoyés.
+
+**Changements.**
+
+| Zone | Fichiers | Changement |
+|---|---|---|
+| Fenêtre d'historique | `engine/context.py`, `engine/models.py`, `engine/engine.py` | Les annonces du moteur (morts, rôles révélés, votes nominatifs, éliminations) sont toujours transmises : elles forment le résumé des jours passés, calculé sans appel au LLM. Les messages des joueurs ne le sont que pour le jour en cours et la veille (`HISTORY_DAYS = 2`). Quand des discussions anciennes sont retirées, une ligne du narrateur le signale à l'IA, pour qu'elle n'invente pas ce qu'elle ne voit plus. Le moteur note la position de chaque lever du jour (`day_log_starts`) : aucune reconnaissance de texte. |
+| Salon des loups | `engine/context.py`, `engine/night.py` | La nuit, un loup ne reçoit que la concertation de la nuit en cours (`wolf_night_log_start`). Les nuits passées sont déjà résumées par `my_night_actions` (FON-02). |
+| Journal réel | — | Le journal complet n'est jamais modifié : seul le contexte envoyé aux IA est réduit. L'interface et le moteur gardent tout. |
+| Prompt système | `agents/prompts.py` | Texte condensé sans retirer de règle : les phrases vérifiées par les tests, qui corrigent chacune un défaut observé en jeu, sont conservées mot pour mot. Les explications redondantes sont supprimées. L'écart au texte approuvé est documenté en tête du module, comme les précédents. |
+| Preuve | `audit/preuves/scripts/cout03_taille_prompt.py`, `audit/preuves/README.md` | Nouveau script : taille du prompt système par rôle et personnalité, et taille de l'historique envoyé jour après jour sur une partie longue de 8 jours. Les parties réelles étant désormais courtes, `cout_mesure_partie.py` ne montrait plus la croissance de l'historique. |
+
+**Relecture du prompt condensé.** Une comparaison ligne à ligne avec l'ancien texte a trouvé des consignes perdues pendant la condensation. Elles sont rétablies :
+- « Joue pour ton camp » chez les personnalités impatiente, paranoïaque, manipulatrice et stratège ;
+- la sorcière peut utiliser une potion, les deux la même nuit, ou aucune ;
+- « tu te contredis **parfois** » chez le mauvais joueur ;
+- « on apprend seulement au matin qui est mort » ;
+- entre loups, « tous les autres sont du village ».
+
+La formulation « tu décides seule » de la sorcière est remplacée par une tournure neutre : une IA sorcière peut être un personnage masculin.
+
+**Pourquoi garder les faits plutôt qu'un résumé rédigé.** Les annonces du moteur sont exactes et déjà rédigées. Les votes nominatifs suffisent à raisonner (« qui a voté pour qui »). Un résumé des discussions supposerait un appel au LLM, donc un coût et un risque d'invention.
+
+**Prompt caching.** Groq met en cache un préfixe identique pour certains modèles (`gpt-oss`), avec une remise de 50 % sur les jetons en cache. Le prompt système, placé en premier et identique d'un appel à l'autre, en profite déjà quand c'est possible. Rien n'indique que la mise en cache allège les quotas du palier gratuit : raccourcir le prompt reste donc utile.
+
+**Tests.**
+- 311 tests `pytest` et 108 tests Django, tous verts.
+- Nouveaux tests :
+  - partie courte transmise en entier ;
+  - jours anciens réduits aux faits, avec une seule ligne d'avertissement ;
+  - journal réel jamais modifié ;
+  - taille du contexte bornée sur une partie longue ;
+  - salon des loups limité à la nuit en cours ;
+  - repères posés par le moteur.
+- Toutes les phrases verrouillées du prompt passent les tests existants.
+- Les nouveaux tests échouent sur le code précédent.
+- Vérification réelle avec 4 appels (débat d'un villageois, débat d'un loup accusé, concertation des loups, soin de la sorcière) : JSON valide, en français, dans le personnage, actions valides, aucune fuite.
+
+**Mesures.**
+
+| Indicateur | Avant | Après | Outil |
+|---|---|---|---|
+| Prompt système, moyenne sur les 15 combinaisons rôle × personnalité | 1 105 jetons (955 à 1 225) | 860 jetons (746 à 967) | `cout03_taille_prompt.py` |
+| Bloc général du prompt système | 690 jetons | 528 jetons | `cout03_taille_prompt.py` |
+| Historique envoyé le jour 8 d'une partie longue | 3 980 jetons | 1 498 jetons | `cout03_taille_prompt.py` |
+| Croissance de l'historique par jour | ≈ 530 jetons | ≈ 110 jetons (les faits seulement) | `cout03_taille_prompt.py` |
+| Jetons d'entrée par partie (40 parties) | 37 812 | 31 168 (−18 %) | `cout_mesure_partie.py 40 3` |
+| Jetons par appel, médiane / maximum | 1 545 / 2 103 | 1 284 / 1 585 | `cout_mesure_partie.py 40 3` |
+
+**Limites connues.**
+- Les faits des jours anciens restent tous transmis : l'historique croît encore d'environ 110 jetons par jour. Sur 10 cycles au plus, cela reste faible, et ces faits servent à raisonner.
+- Les 4 appels réels montrent des réponses cohérentes, mais quelques inventions subsistent (« il mouline depuis le petit matin »), comme avec l'ancien prompt. Un échantillon de 4 appels ne permet pas de prouver l'absence de régression : une comparaison plus large, avant et après, demanderait des dizaines d'appels.
+
+---
+
+### `fix(FON-02): keep wolves den out of AI prompt and filter wolf leaks`
 
 **Problème.** Le jour, un loup IA recevait tout le salon des loups dans son contexte, y compris pendant le débat public et le vote. Seule une phrase de consigne lui demandait de ne pas en parler, et son message était publié tel quel. Le cas s'était déjà produit (commit `4fafff0`, qui a ajouté ce rappel) : un message comme « Cette nuit dans l'antre, Benji et moi avons choisi notre victime » démasquait les loups et ruinait la partie.
 

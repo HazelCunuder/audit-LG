@@ -1,0 +1,70 @@
+"""COUT-04 : coupe-circuit des appels IA, relu à chaud."""
+
+from unittest import mock
+
+from django.contrib.auth import get_user_model
+from django.test import TestCase
+
+from game.providers import FakeAIProvider, KillSwitchProvider
+from monitoring import killswitch
+from monitoring.models import AISwitch
+
+
+class Recorder:
+    def __init__(self):
+        self.calls = 0
+
+    def get_action(self, player_id, context):
+        self.calls += 1
+        return {"message": "vraie IA", "action": None}
+
+
+class KillSwitchTests(TestCase):
+    def setUp(self):
+        killswitch.reset_cache()
+
+    def tearDown(self):
+        killswitch.reset_cache()
+
+    def test_calls_are_allowed_by_default(self):
+        self.assertTrue(killswitch.ai_calls_enabled())
+
+    def test_switching_off_in_the_database_stops_real_calls(self):
+        real = Recorder()
+        provider = KillSwitchProvider(real, FakeAIProvider(delay_s=0), killswitch.ai_calls_enabled)
+        context = {"alive_players": [{"id": "ia_1"}, {"id": "ia_2"}], "phase": "jour_debat", "legal_action_types": []}
+
+        provider.get_action("ia_1", context)
+        self.assertEqual(real.calls, 1)
+
+        AISwitch.objects.create(ai_enabled=False)
+        killswitch.reset_cache()
+        for _ in range(3):
+            provider.get_action("ia_1", context)
+        self.assertEqual(real.calls, 1)  # plus aucun appel au fournisseur
+
+    def test_value_is_cached_a_few_seconds_then_reread(self):
+        clock = [100.0]
+        now = lambda: clock[0]  # noqa: E731
+        self.assertTrue(killswitch.ai_calls_enabled(now))
+        AISwitch.objects.create(ai_enabled=False)
+        clock[0] += 1
+        self.assertTrue(killswitch.ai_calls_enabled(now))  # encore en cache
+        clock[0] += killswitch.CACHE_S
+        self.assertFalse(killswitch.ai_calls_enabled(now))
+
+    def test_unreadable_database_keeps_calls_allowed(self):
+        with mock.patch.object(AISwitch.objects, "filter", side_effect=RuntimeError("base injoignable")), \
+                self.assertLogs("monitoring.killswitch", "ERROR"):
+            self.assertTrue(killswitch.ai_calls_enabled())
+
+    def test_admin_can_switch_off_and_it_takes_effect_immediately(self):
+        admin = get_user_model().objects.create_superuser("boss", "", "Lune-rousse-1789!")
+        self.client.force_login(admin)
+        AISwitch.objects.create(ai_enabled=True)
+        self.assertTrue(killswitch.ai_calls_enabled())
+        response = self.client.post("/admin/monitoring/aiswitch/1/change/", {})  # case décochée
+        self.assertEqual(response.status_code, 302)
+        self.assertFalse(AISwitch.objects.get().ai_enabled)
+        self.assertFalse(killswitch.ai_calls_enabled())
+        self.assertEqual(self.client.get("/admin/monitoring/aiswitch/add/").status_code, 403)

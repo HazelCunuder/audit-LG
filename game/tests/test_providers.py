@@ -253,7 +253,7 @@ class BuildAIProviderTests(SimpleTestCase):
         old = os.environ.pop("GROQ_API_KEY", None)
         try:
             provider = build_ai_provider(self._state(), fake=False)
-            self.assertIsInstance(provider._client._client, OpenRouterClient)
+            self.assertIsInstance(provider.ai._client._client, OpenRouterClient)
         finally:
             if old is not None:
                 os.environ["GROQ_API_KEY"] = old
@@ -264,9 +264,9 @@ class BuildAIProviderTests(SimpleTestCase):
         os.environ["GROQ_API_KEY"] = "k"
         try:
             provider = build_ai_provider(self._state(), fake=False)
-            self.assertIsInstance(provider._client._client, FallbackClient)
-            self.assertIsInstance(provider._client._client.clients[0], GroqClient)
-            self.assertIsInstance(provider._client._client.clients[1], OpenRouterClient)
+            self.assertIsInstance(provider.ai._client._client, FallbackClient)
+            self.assertIsInstance(provider.ai._client._client.clients[0], GroqClient)
+            self.assertIsInstance(provider.ai._client._client.clients[1], OpenRouterClient)
         finally:
             if old is None:
                 os.environ.pop("GROQ_API_KEY", None)

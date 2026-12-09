@@ -34,3 +34,29 @@ class RoundCost(models.Model):
 
     def __str__(self) -> str:
         return f"{self.game} — manche {self.round} : {self.total_tokens} jetons"
+
+
+class AISwitch(models.Model):
+    """Coupe-circuit des appels IA (COUT-04), modifiable dans l'admin sans redéployer.
+
+    Une seule ligne (pk = 1). Désactivé, les parties continuent avec l'IA scriptée
+    locale : plus aucun appel n'est envoyé à Groq ni à OpenRouter.
+    """
+
+    ai_enabled = models.BooleanField(
+        "appels IA autorisés", default=True,
+        help_text="Décocher pour couper immédiatement les appels aux fournisseurs d'IA "
+                  "(abus, quota, incident). Les parties continuent avec l'IA scriptée.",
+    )
+    updated_at = models.DateTimeField("dernière modification", auto_now=True)
+
+    class Meta:
+        verbose_name = "coupe-circuit IA"
+        verbose_name_plural = "coupe-circuit IA"
+
+    def __str__(self) -> str:
+        return "Appels IA autorisés" if self.ai_enabled else "Appels IA COUPÉS"
+
+    def save(self, *args, **kwargs):
+        self.pk = 1
+        super().save(*args, **kwargs)

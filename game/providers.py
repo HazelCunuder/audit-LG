@@ -287,6 +287,20 @@ class MonitoredClient:
         return text
 
 
+class KillSwitchProvider:
+    """Coupe-circuit (COUT-04) : relit le réglage de l'admin avant chaque appel et,
+    s'il est coupé, répond avec l'IA scriptée au lieu d'appeler un fournisseur."""
+
+    def __init__(self, ai_provider, fallback_provider, is_enabled):
+        self.ai = ai_provider
+        self.fallback = fallback_provider
+        self.is_enabled = is_enabled
+
+    def get_action(self, player_id: str, context: dict) -> dict | None:
+        provider = self.ai if self.is_enabled() else self.fallback
+        return provider.get_action(player_id, context)
+
+
 def build_ai_provider(state, fake: bool, fake_delay_s: float = 0.4, health: AIHealth | None = None,
                       on_usage=None, on_call=None):
     """IA réelle (Groq, avec repli OpenRouter) ou scriptée, selon la configuration.
@@ -317,4 +331,7 @@ def build_ai_provider(state, fake: bool, fake_delay_s: float = 0.4, health: AIHe
     # même une fois l'humain mort (il n'a pas de prompt système, donc pas dans `ia`).
     human = next(p for p in state.players.values() if p.is_human)
     provider._player_names["human"] = human.pseudo
-    return provider
+
+    from monitoring.killswitch import ai_calls_enabled
+
+    return KillSwitchProvider(provider, FakeAIProvider(delay_s=fake_delay_s), ai_calls_enabled)

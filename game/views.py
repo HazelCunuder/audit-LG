@@ -1,19 +1,53 @@
+import random
+import re
 import secrets
+import threading
+import unicodedata
 
 from django.conf import settings
+from django.http import JsonResponse
 from django.shortcuts import redirect, render
 from django.views.decorators.http import require_POST
 
 from agents.moderation import is_blocked
 from agents.provider import NARRATEUR_LABEL
 from engine.models import Role
-from engine.roster import PRENOMS
+from engine.roster import PRENOMS, new_game as new_roster
 from game.session import max_games_per_ip, session, start_limiter
 
 MAX_PSEUDO_LEN = 20
+# Liste blanche (SEC-04) : lettres latines, accentuées comprises, chiffres, espace,
+# apostrophe et tiret. Les autres alphabets sont refusés : un « а » cyrillique
+# s'affiche comme un « a » latin et permettait d'imiter « Narrateur ».
+PSEUDO_ALLOWED = re.compile(r"[A-Za-zÀ-ÖØ-öø-ÿ0-9' -]+")
+
+
+def pseudo_skeleton(pseudo: str) -> str:
+    """Forme de comparaison d'un pseudo : NFKC, sans accents, sans casse, et réduite
+    aux lettres et chiffres. « Narrateur. », « NARRATEUR » et « Narra-teur » donnent
+    tous « narrateur » ; « Inès » donne « ines » ; « ia_2 » donne « ia2 »."""
+    text = unicodedata.normalize("NFKC", pseudo)
+    text = "".join(c for c in unicodedata.normalize("NFKD", text) if not unicodedata.combining(c))
+    return "".join(c for c in text.casefold() if c.isalnum())
+
+
 # Pseudos interdits à l'humain : le libellé des annonces du jeu (sinon ses messages
-# arriveraient aux IA comme des annonces du narrateur) et les prénoms des IA.
-RESERVED_PSEUDOS = {name.casefold() for name in (NARRATEUR_LABEL, *PRENOMS)}
+# arriveraient aux IA comme des annonces du narrateur), les prénoms des IA et les
+# identifiants internes que voient les modèles (« human », « ia_1 »…).
+RESERVED_PSEUDOS = {pseudo_skeleton(name) for name in (NARRATEUR_LABEL, *PRENOMS, "human")}
+RESERVED_ID = re.compile(r"ia\d+")
+
+
+def pseudo_error(pseudo: str) -> str | None:
+    """Code d'erreur affiché sur l'accueil, ou None si le pseudo est accepté."""
+    if not pseudo:
+        return "pseudo"
+    skeleton = pseudo_skeleton(pseudo)
+    if skeleton in RESERVED_PSEUDOS or RESERVED_ID.fullmatch(skeleton):
+        return "pseudo-reserve"
+    if not skeleton or not PSEUDO_ALLOWED.fullmatch(pseudo):
+        return "pseudo-invalide"
+    return None
 ROLE_CHOICES = [("aleatoire", "🎲 Aléatoire"), ("loup", "🐺 Loup-Garou"), ("sorciere", "🧪 Sorcière"), ("villageois", "🧑‍🌾 Villageois")]
 CHOOSABLE_ROLES = {"loup": Role.LOUP, "sorciere": Role.SORCIERE, "villageois": Role.VILLAGEOIS}
 
@@ -64,10 +98,9 @@ def home(request):
 @require_POST
 def new_game(request):
     pseudo = " ".join(request.POST.get("pseudo", "").split())[:MAX_PSEUDO_LEN]
-    if not pseudo:
-        return redirect("/?erreur=pseudo")
-    if pseudo.casefold() in RESERVED_PSEUDOS:
-        return redirect("/?erreur=pseudo-reserve")
+    error = pseudo_error(pseudo)
+    if error:
+        return redirect(f"/?erreur={error}")
     if is_blocked(pseudo):
         return redirect("/?erreur=pseudo-refuse")
     human_role = CHOOSABLE_ROLES.get(request.POST.get("role", ""))  # absent ou « aleatoire » : tirage au sort
@@ -97,3 +130,29 @@ def abandon(request):
         session.abandon()
     request.session.pop("player_key", None)
     return redirect("home")
+
+
+GAME_LOOP_THREAD = "game-loop"  # nom donné au thread de jeu par game/session.py
+
+
+def healthz(request):
+    """Contrôle de santé pour Render (QUAL-11).
+
+    `/` répondait 200 même si le thread de jeu était mort. Ici :
+    - le moteur doit savoir créer une partie (imports, règles, distribution des rôles) ;
+    - si une partie est « en cours », son thread de jeu doit être vivant.
+    Réponse 503 sinon, pour que Render redémarre le service.
+    """
+    problems = []
+    try:
+        state = new_roster("sante", rng=random.Random(0))
+        if len(state.players) != 6:
+            problems.append("distribution des rôles incorrecte")
+    except Exception:
+        problems.append("le moteur ne sait plus créer une partie")
+    running = bool(session.running)
+    if running and not any(t.name == GAME_LOOP_THREAD and t.is_alive() for t in threading.enumerate()):
+        problems.append("partie en cours mais thread de jeu arrêté")
+    status = 503 if problems else 200
+    return JsonResponse({"status": "ok" if not problems else "erreur", "partie_en_cours": running,
+                         "problemes": problems}, status=status)

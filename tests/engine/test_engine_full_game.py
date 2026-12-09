@@ -13,7 +13,6 @@ class AlwaysAgreeingHostileProvider:
     personne n'utilise les potions de la sorcière ; personne n'envoie de
     message (fin de débat instantanée)."""
     def get_action(self, player_id, context):
-        role = context["self_role"]
         phase = context["phase"]
         if phase == "nuit_loups":
             target = next(p["id"] for p in context["alive_players"] if p["id"] != player_id and p["id"] not in context["known_wolf_ids"])

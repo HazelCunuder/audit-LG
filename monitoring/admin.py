@@ -3,7 +3,8 @@
 from django.contrib import admin
 from django.db.models import Count, Sum
 
-from monitoring.models import Game, RoundCost
+from monitoring.killswitch import reset_cache
+from monitoring.models import AISwitch, Game, RoundCost
 
 admin.site.site_header = "Loups-Garous — suivi des coûts"
 admin.site.site_title = "Suivi des coûts"
@@ -75,3 +76,22 @@ class RoundCostAdmin(ReadOnlyAdmin):
     search_fields = ("game__game_id",)
     list_select_related = ("game",)
     ordering = ("-game__started_at", "round")
+
+
+@admin.register(AISwitch)
+class AISwitchAdmin(admin.ModelAdmin):
+    """Une seule ligne, modifiable : pas d'ajout ni de suppression."""
+
+    list_display = ("__str__", "updated_at")
+    fields = ("ai_enabled", "updated_at")
+    readonly_fields = ("updated_at",)
+
+    def has_add_permission(self, request):
+        return not AISwitch.objects.exists()
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+    def save_model(self, request, obj, form, change):
+        super().save_model(request, obj, form, change)
+        reset_cache()  # effet immédiat dans ce process

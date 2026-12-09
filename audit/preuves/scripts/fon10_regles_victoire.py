@@ -1,8 +1,8 @@
 # Lancer depuis la racine du dépôt : python audit/preuves/scripts/fon10_regles_victoire.py  (FON-10, RGPD-04)
 import os, sys, random, time
-sys.path.insert(0, os.getcwd())
-os.environ.update(DJANGO_SETTINGS_MODULE="config.settings", FAKE_AI="1", FAKE_AI_DELAY_S="0.01", PHASE_PAUSE_S="0.01")
-import django; django.setup()
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from _commun import setup  # réglages de test, clé jetable (obligatoire depuis SEC-03)
+setup(FAKE_AI_DELAY_S="0.01", PHASE_PAUSE_S="0.01")
 from engine.roster import new_game
 from engine.models import Role, Camp
 from engine import night, victory

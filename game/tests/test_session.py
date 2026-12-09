@@ -526,3 +526,83 @@ class AIBudgetTests(SimpleTestCase):
         self.assertEqual((snap["debate_round"], snap["debate_max_rounds"]), (2, 2))
         state.phase = Phase.JOUR_VOTE
         self.assertEqual(session.snapshot()["debate_round"], 0)
+
+
+@override_settings(FAKE_AI=True, FAKE_AI_DELAY_S=0, PHASE_PAUSE_S=0, HUMAN_TIMEOUT_S=5, DEBATE_DURATION_S=5,
+                   IDLE_ABANDON_S=30)
+class SingleGameLoopTests(SimpleTestCase):
+    """QUAL-05 : le serveur joue la partie avec la boucle du moteur (GameEngine.play),
+    la même que celle des tests ; il n'y ajoute que ses points d'accroche."""
+
+    def setUp(self):
+        session.abandon()
+        session.reset()
+
+    def tearDown(self):
+        session.abandon()
+
+    def test_the_server_uses_the_engine_loop(self):
+        from unittest import mock
+
+        from engine.engine import GameEngine
+        from game.session import _SessionLoopHooks
+
+        calls = []
+        real_play = GameEngine.play
+
+        def spy(engine, provider, *args, **kwargs):
+            calls.append(kwargs.get("hooks"))
+            return real_play(engine, provider, *args, **kwargs)
+
+        with mock.patch.object(GameEngine, "play", spy):
+            session.start("owner", "Alice")
+            self.assertTrue(wait_until(lambda: calls, timeout=5))
+        self.assertIsInstance(calls[0], _SessionLoopHooks)
+
+    def test_hooks_drive_the_debate_clock_and_the_stop(self):
+        import threading
+
+        from game.session import NIGHT_FALLS_TEXT, _SessionLoopHooks
+
+        session.start("owner", "Alice")
+        session.abandon()  # la vraie boucle s'arrête : on pilote les points d'accroche à la main
+        session.reset()
+        session.start("owner", "Alice")
+        engine, stop = session.engine, threading.Event()
+        said = []
+        hooks = _SessionLoopHooks(session, session._gen, engine, stop, said.append)
+
+        hooks.night_falls()
+        self.assertEqual(said, [NIGHT_FALLS_TEXT])
+        is_time_up = hooks.day_starts()
+        self.assertIsNotNone(session.debate_deadline)  # le chrono du débat est affiché
+        self.assertFalse(is_time_up())
+        self.assertFalse(hooks.should_stop())
+        stop.set()  # abandon : le débat et la partie s'arrêtent
+        self.assertTrue(is_time_up())
+        self.assertTrue(hooks.should_stop())
+        hooks.day_ended(None, [], None)
+        self.assertIsNone(session.debate_deadline)
+
+    def test_reset_keeps_what_belongs_to_the_server(self):
+        # Ces attributs étaient conservés par getattr ; ils sont maintenant créés une
+        # seule fois dans __init__, et reset() n'y touche plus.
+        saved = session.loop, session.clients
+        sentinel_loop = object()
+        session.loop, session.clients = sentinel_loop, 2
+        try:
+            session.reset()
+            self.assertIs(session.loop, sentinel_loop)
+            self.assertEqual(session.clients, 2)
+        finally:
+            session.loop, session.clients = saved
+
+    def test_a_fresh_session_has_no_server_state(self):
+        from game.session import GameSession
+
+        fresh = GameSession()
+        self.assertIsNone(fresh.loop)
+        self.assertEqual(fresh.clients, 0)
+        self.assertIsNone(fresh._idle_timer)
+        self.assertIsNone(fresh._max_timer)
+        self.assertIsNone(fresh._purge_timer)

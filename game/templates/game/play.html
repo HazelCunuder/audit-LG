@@ -13,7 +13,7 @@
       <span id="phase" class="rounded-full border border-ember/60 bg-ink/60 px-3 py-1 font-display"></span>
       <span id="debate-timer" tabindex="0" class="hidden cursor-help rounded-full bg-ink/60 px-3 py-1 tabular-nums"></span>
       <span id="role" class="rounded-full bg-blood px-3 py-1 font-display"></span>
-      <form method="post" action="{% url 'abandon' %}" onsubmit="return confirm('Abandonner la partie ?')">
+      <form method="post" action="{% url 'abandon' %}" data-confirm="Abandonner la partie ?">
         {% csrf_token %}<button class="btn btn-ghost !py-1 text-sm" type="submit">Abandonner</button>
       </form>
     </div>

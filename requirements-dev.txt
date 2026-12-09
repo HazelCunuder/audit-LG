@@ -1,0 +1,6 @@
+-r requirements.txt
+# Outils de développement (non installés en production).
+pytest
+pytest-django
+ruff
+pip-audit

@@ -28,6 +28,11 @@ GROQ_URL = "https://api.groq.com/openai/v1/chat/completions"
 # peuvent pas le désactiver (gpt-oss en effort « low »).
 MAX_OUTPUT_TOKENS = 400
 
+# Session HTTP partagée par tous les clients (QUAL-05) : chaque partie en créait
+# deux nouvelles, jamais fermées. Une seule session réutilise les connexions TLS
+# vers Groq et OpenRouter ; son pool de connexions (urllib3) est sûr entre threads.
+_SHARED_SESSION = requests.Session()
+
 
 class LLMProviderError(Exception):
     """Base commune : une tentative d'appel à un fournisseur de LLM a échoué
@@ -100,7 +105,7 @@ class _ChatCompletionClient:
         # « OPENROUTER_API_KEY= » (ligne vide de .env.example) compte comme absente.
         self.api_key = (key or "").strip() or None
         self.timeout = timeout
-        self.session = session if session is not None else requests.Session()
+        self.session = session if session is not None else _SHARED_SESSION
         # Rappel optionnel recevant le dict `usage` (jetons) de chaque appel facturé (réponse 200, même coupée).
         self.on_usage = on_usage
         # Rappel optionnel (modèle réellement utilisé, usage) de chaque appel facturé (réponse 200, même coupée).

@@ -9,7 +9,9 @@ jamais modifié.
 import os
 
 from django.contrib.auth import get_user_model
-from django.core.management.base import BaseCommand
+from django.contrib.auth.password_validation import validate_password
+from django.core.exceptions import ValidationError
+from django.core.management.base import BaseCommand, CommandError
 
 
 class Command(BaseCommand):
@@ -25,5 +27,12 @@ class Command(BaseCommand):
         if User.objects.filter(username=username).exists():
             self.stdout.write(f"ensure_admin : le compte « {username} » existe déjà.")
             return
-        User.objects.create_superuser(username, os.environ.get("DJANGO_SUPERUSER_EMAIL", ""), password)
+        email = os.environ.get("DJANGO_SUPERUSER_EMAIL", "")
+        try:
+            # Mêmes règles que l'admin (AUTH_PASSWORD_VALIDATORS) : un mot de passe
+            # faible fait échouer le build au lieu de créer un compte devinable (SEC-05).
+            validate_password(password, user=User(username=username, email=email))
+        except ValidationError as exc:
+            raise CommandError("ensure_admin : mot de passe refusé : " + " ".join(exc.messages)) from exc
+        User.objects.create_superuser(username, email, password)
         self.stdout.write(self.style.SUCCESS(f"ensure_admin : compte « {username} » créé."))

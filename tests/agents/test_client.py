@@ -256,6 +256,12 @@ def test_the_client_waits_only_once_per_call():
     assert waits == [2.0]
 
 
+def test_clients_share_one_http_session_by_default():
+    """QUAL-05 : chaque partie créait deux sessions HTTP jamais fermées."""
+    assert GroqClient(api_key="k").session is OpenRouterClient(api_key="k").session
+    assert GroqClient(api_key="k").session is GroqClient(api_key="k").session
+
+
 # --- RGPD-03 : destinataires des données maîtrisés --------------------------
 
 def test_openrouter_requests_refuse_data_collection():
@@ -281,9 +287,10 @@ def test_shipped_configuration_does_not_use_the_random_router():
     root = Path(__file__).resolve().parents[2]
     for name in ("render.yaml", ".env.example"):
         # Les lignes de liste de modèles sont celles qui citent un modèle « :free ».
-        model_lines = [l for l in (root / name).read_text().splitlines() if ":free" in l and not l.lstrip().startswith("#")]
+        model_lines = [line for line in (root / name).read_text().splitlines()
+                       if ":free" in line and not line.lstrip().startswith("#")]
         assert model_lines, name
-        assert not any("openrouter/free" in l for l in model_lines), name
+        assert not any("openrouter/free" in line for line in model_lines), name
 
 
 # --- COUT-01 : budget de jetons par partie --------------------------------------

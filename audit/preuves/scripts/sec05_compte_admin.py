@@ -17,19 +17,29 @@ tmp = tempfile.mkdtemp()
 setup(DATABASE_URL=f"sqlite:///{tmp}/preuve.sqlite3", DJANGO_SUPERUSER_USERNAME="admin", DJANGO_SUPERUSER_PASSWORD="1")
 
 from django.contrib.auth import get_user_model  # noqa: E402
-from django.core.management import call_command  # noqa: E402
+from django.conf import settings  # noqa: E402
+from django.core.management import CommandError, call_command  # noqa: E402
 from django.test import Client  # noqa: E402
 
 call_command("migrate", verbosity=0)
-call_command("ensure_admin")
+try:
+    call_command("ensure_admin")
+except CommandError as exc:
+    print(f"   ensure_admin a échoué : {exc}")
 verdict(get_user_model().objects.filter(username="admin", is_superuser=True).exists(),
         "superutilisateur créé avec le mot de passe « 1 » (aucun validateur)")
 
+# Suite du scénario avec un compte existant (créé ici sans validation), pour tester le blocage.
+password = "1"
+if not get_user_model().objects.filter(username="admin").exists():
+    get_user_model().objects.create_superuser("admin", "", password)
+
+login = f"/{settings.ADMIN_URL}login/"
 c = Client()
 start = time.time()
-codes = [c.post("/admin/login/", {"username": "admin", "password": f"essai{i}"}).status_code for i in range(30)]
-c.post("/admin/login/", {"username": "admin", "password": "1"})
-ok = c.get("/admin/")
-print(f"   30 mots de passe faux en {time.time() - start:.1f} s : codes {sorted(set(codes))}, aucun blocage")
+codes = [c.post(login, {"username": "admin", "password": f"essai{i}"}).status_code for i in range(30)]
+c.post(login, {"username": "admin", "password": password})
+ok = c.get(f"/{settings.ADMIN_URL}")
+print(f"   30 mots de passe faux en {time.time() - start:.1f} s : codes {sorted(set(codes))}")
 verdict(ok.status_code == 200 and "suivi des coûts" in ok.content.decode(),
         "la 31e tentative (bonne) ouvre l'admin : aucun verrouillage ni ralentissement")

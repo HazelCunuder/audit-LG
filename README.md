@@ -33,17 +33,22 @@ Fournisseurs LLM : Groq (palier gratuit, liste de modèles) puis OpenRouter (mod
 
 ## Installation
 
+Prérequis : **Python 3.12** (version utilisée en production) et un accès réseau au premier `tailwind build`, qui télécharge l'exécutable Tailwind.
+
 ```bash
 python -m venv .venv && source .venv/bin/activate
-pip install -r requirements.txt
+pip install -r requirements-dev.txt   # ou requirements.txt sans les outils de test
 cp .env.example .env        # puis renseigner les clés
 python manage.py tailwind build
 python manage.py migrate     # crée la base (SQLite local par défaut)
 ```
 
-Deux fichiers de dépendances :
-- `requirements.txt` : ce qu'il faut pour faire tourner l'app (c'est ce que Render installe en production) ;
-- `requirements-dev.txt` : reprend `requirements.txt` (`-r`) et ajoute les outils de développement (`pytest`). À utiliser en local.
+Trois fichiers de dépendances :
+- `requirements.txt` : les dépendances directes de l'app, avec des bornes de versions ;
+- `requirements.lock` : les versions exactes de toutes les dépendances, avec leurs empreintes. C'est ce que Render installe (`pip install --require-hashes -r requirements.lock`). Après toute modification de `requirements.txt`, le régénérer avec la commande écrite en tête du fichier ; la CI vérifie qu'il est à jour ;
+- `requirements-dev.txt` : reprend `requirements.txt` (`-r`) et ajoute les outils de développement (`pytest`, `ruff`, `pip-audit`). À utiliser en local.
+
+Dependabot (`.github/dependabot.yml`) propose chaque semaine les mises à jour disponibles.
 
 ## Lancer en local
 
@@ -59,20 +64,26 @@ Puis ouvrir <http://127.0.0.1:8000>.
 
 ### Variables d'environnement
 
+Toutes sont décrites dans `.env.example`.
+
 | Variable | Description |
 |---|---|
+| `GROQ_API_KEY` / `GROQ_MODELS` | Fournisseur principal (sans clé : OpenRouter seul). Sans aucune des deux clés (et sans `FAKE_AI=1`) : avertissement `game.W001` au lancement en développement, erreur `game.E002` qui fait échouer le build de production (`check --deploy`) |
 | `OPENROUTER_API_KEY` | Clé OpenRouter (secours, palier gratuit). Sans clé, OpenRouter n'est jamais appelé |
 | `OPENROUTER_MODELS` | Modèles séparés par des virgules, essayés dans l'ordre |
-| `GROQ_API_KEY` / `GROQ_MODELS` | Fournisseur principal (sans clé : OpenRouter seul). Sans aucune des deux clés (et sans `FAKE_AI=1`) : avertissement `game.W001` au lancement en développement, erreur `game.E002` qui fait échouer le build de production (`check --deploy`) |
-| `DJANGO_SECRET_KEY` | Obligatoire en production |
-| `DATABASE_URL` | Base PostgreSQL du suivi des coûts (vide = `db.sqlite3` local) |
-| `DJANGO_SUPERUSER_USERNAME` / `DJANGO_SUPERUSER_PASSWORD` | Compte de l'admin Django, créé au build par `manage.py ensure_admin` s'il n'existe pas |
 | `DJANGO_DEBUG` | `1` en local uniquement |
-| `IDLE_ABANDON_S` | Délai (30 s par défaut) sans fenêtre de jeu ouverte avant d'abandonner la partie |
-| `FAKE_AI` | `1` pour une IA scriptée locale |
-| `HUMAN_TIMEOUT_S` | Délai laissé à l'humain pour agir |
-| `DEBATE_DURATION_S` | Durée maximale du débat de jour (il s'arrête avant, après 2 tours de parole par joueur) |
+| `DJANGO_SECRET_KEY` | **Obligatoire hors DEBUG** : sans elle, le serveur refuse de démarrer |
+| `DJANGO_ADMIN_URL` | Adresse de l'admin (ex. `gestion-7f3k2`) ; `admin` par défaut, signalé par `check --deploy` |
+| `DATABASE_URL` | Base PostgreSQL du suivi des coûts (vide = `db.sqlite3` local) |
+| `DJANGO_SUPERUSER_USERNAME` / `DJANGO_SUPERUSER_PASSWORD` / `DJANGO_SUPERUSER_EMAIL` | Compte de l'admin, créé au build par `manage.py ensure_admin` s'il n'existe pas ; mot de passe de 12 caractères minimum |
+| `SECURE_HSTS_SECONDS` | Durée HSTS hors DEBUG (3600 par défaut) |
+| `PRIVACY_CONTACT_EMAIL` | Contact affiché sur la page de confidentialité |
+| `FAKE_AI` / `FAKE_AI_DELAY_S` | `1` pour une IA scriptée locale, et son délai de réponse simulé (0,4 s) |
+| `HUMAN_TIMEOUT_S` | Délai laissé à l'humain pour agir (75 s) |
+| `DEBATE_DURATION_S` | Durée maximale du débat de jour (180 s ; il s'arrête avant, après 2 tours de parole par joueur) |
 | `AI_TOKEN_BUDGET` | Jetons maximum par partie (150 000 par défaut) ; au-delà, les IA passent leur tour et le joueur est prévenu |
+| `PHASE_PAUSE_S` | Pause entre deux phases (2,5 s) |
+| `IDLE_ABANDON_S` | Délai sans fenêtre de jeu ouverte avant d'abandonner la partie (30 s) |
 
 ## Suivi des coûts (admin)
 
@@ -84,16 +95,27 @@ python manage.py createsuperuser   # en local
 
 Sur Render (pas de shell sur l'offre gratuite), renseigner `DJANGO_SUPERUSER_USERNAME` et `DJANGO_SUPERUSER_PASSWORD` dans le dashboard : le compte est créé au build suivant.
 
+Exploitation en production (adresse de l'admin, coupe-circuit IA, export de la base avant son expiration à 30 jours) : voir [`docs/exploitation.md`](docs/exploitation.md).
+
 ## Tests
 
 ```bash
-pytest                      # moteur + agents
-python manage.py test game monitoring  # front + suivi des coûts
+pip install -r requirements-dev.txt
+pytest                      # toute la suite : moteur, agents, front et suivi des coûts
 ```
+
+`pytest` lance les 259 tests (`tests/`, `game/tests/`, `monitoring/tests/`) grâce à `pytest-django`.
 
 ## Déploiement
 
 Configuré pour [Render](https://render.com) (offre gratuite) via `render.yaml` : build Tailwind + `collectstatic`, démarrage par `daphne`. Renseigner les clés API dans le dashboard Render.
+
+## Limites connues
+
+- **Une seule partie à la fois** pour tout le site : l'état vit en mémoire d'un seul process (voir l'audit, QUAL-02).
+- **Démarrage à froid** : l'offre gratuite de Render met le service en veille après environ 15 minutes sans trafic. Le premier chargement suivant prend jusqu'à une minute, et une partie en cours est perdue au redémarrage. L'accueil en avertit les joueurs ; détails dans `docs/exploitation.md`.
+- **Base de suivi gratuite supprimée après 30 jours** : l'exporter avant (voir `docs/exploitation.md`).
+- **Quotas gratuits** des fournisseurs d'IA : quand ils sont épuisés, les IA passent leur tour ou votent au hasard, et un bandeau « IA injoignables » s'affiche.
 
 ## Équipe
 

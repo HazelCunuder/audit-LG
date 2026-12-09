@@ -17,7 +17,8 @@ verdict(out.endswith("change-me-" + "x" * 40), "la clé utilisée est celle, pub
 
 check = subprocess.run([sys.executable, "manage.py", "check", "--deploy"], cwd=ROOT, env=env,
                        capture_output=True, text=True)
-flagged = "W009" in check.stdout + check.stderr
+# Après correction, le démarrage échoue (ImproperlyConfigured) : le défaut ne passe plus inaperçu.
+flagged = "W009" in check.stdout + check.stderr or "ImproperlyConfigured" in check.stderr
 verdict(not flagged, "`check --deploy` ne lève pas l'alerte security.W009 (clé faible) : le défaut passe inaperçu")
 
 from django.core import signing  # noqa: E402

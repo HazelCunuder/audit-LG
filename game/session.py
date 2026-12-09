@@ -20,7 +20,7 @@ from collections import deque
 from channels.layers import get_channel_layer
 from django.conf import settings
 
-from engine.engine import GameEngine
+from engine.engine import GameEngine, GameLoopHooks
 from engine.models import Camp, Phase, Role
 from monitoring.cost import RoundCostTracker
 from game.providers import AIHealth, HumanProvider, RouterProvider, build_ai_provider
@@ -150,14 +150,65 @@ class StartLimiter:
             self._starts.clear()
 
 
+NIGHT_FALLS_TEXT = "🌙 La nuit tombe, le village s'endort…"
+
+
+class _SessionLoopHooks(GameLoopHooks):
+    """Ce que le serveur ajoute à la boucle du moteur (QUAL-05)."""
+
+    def __init__(self, session: GameSession, gen, engine: GameEngine, stop: threading.Event, say):
+        self.session, self.gen, self.engine, self.stop, self.say = session, gen, engine, stop, say
+
+    def _is_current(self) -> bool:
+        return self.gen is self.session._gen
+
+    def should_stop(self) -> bool:
+        return self.stop.is_set()
+
+    def night_falls(self) -> None:
+        self.say(NIGHT_FALLS_TEXT)
+        self.session._pause(self.stop)
+
+    def night_ended(self, dead_ids, winner) -> None:
+        self.session._notify()  # résultats de la nuit annoncés par le moteur
+        if winner is None:
+            self.session._pause(self.stop)
+
+    def day_starts(self):
+        deadline = time.time() + self.engine.debate_duration_s
+        if self._is_current():
+            self.session.debate_deadline = deadline
+            self.session._notify()
+        return lambda: self.stop.is_set() or time.time() >= deadline
+
+    def day_ended(self, eliminated, fallback_used, winner) -> None:
+        if self._is_current():
+            self.session.debate_deadline = None
+            self.session._notify()  # résultat du vote annoncé par le moteur
+
+
 class GameSession:
     def __init__(self):
         self._lock = threading.Lock()
         # Un seul envoi à la fois : un état plus ancien ne peut pas partir après un plus récent.
         self._publish_lock = threading.Lock()
+        # Ce qui suit appartient au serveur, pas à une partie : créé une seule fois ici,
+        # jamais remis à zéro par reset() (QUAL-05 : reset() les conservait via getattr).
+        # Boucle asyncio du serveur, enregistrée par les consumers (voir publish).
+        self.loop: asyncio.AbstractEventLoop | None = None
+        # Clients WebSocket connectés ; sans client, la partie est abandonnée après un délai.
+        # Remis à zéro explicitement par start() : il compte les onglets de la partie en cours.
+        self.clients: int = 0
+        # Minuteurs (abandon sans client, durée maximale, effacement après la fin) :
+        # start() et _run() les annulent explicitement à chaque changement de partie.
+        self._idle_timer: threading.Timer | None = None
+        self._max_timer: threading.Timer | None = None
+        self._purge_timer: threading.Timer | None = None
         self.reset()
 
     def reset(self) -> None:
+        """Remet à neuf l'état d'UNE partie. Ne touche ni à la boucle asyncio, ni au
+        compteur de clients, ni aux minuteurs, qui appartiennent au serveur (__init__)."""
         self.engine: GameEngine | None = None
         # Vrai si la boucle de jeu s'est arrêtée sur une erreur (QUAL-01).
         self.interrupted = False
@@ -181,13 +232,6 @@ class GameSession:
         self.running = False
         self.debate_deadline: float | None = None
         self._last_payload = None
-        # Boucle asyncio du serveur, enregistrée par les consumers (voir publish).
-        self.loop: asyncio.AbstractEventLoop | None = getattr(self, "loop", None)
-        # Clients WebSocket connectés ; sans client, la partie est abandonnée après un délai.
-        self.clients: int = getattr(self, "clients", 0)
-        self._idle_timer: threading.Timer | None = getattr(self, "_idle_timer", None)
-        self._max_timer: threading.Timer | None = getattr(self, "_max_timer", None)
-        self._purge_timer: threading.Timer | None = getattr(self, "_purge_timer", None)
 
     # --- état -------------------------------------------------------------
     @property
@@ -405,31 +449,9 @@ class GameSession:
             self._notify()
 
         try:
-            say("🌙 La nuit tombe, le village s'endort…")
-            self._pause(stop)
-            if engine.check_and_set_winner() is None:
-                for _ in range(10):
-                    if stop.is_set():
-                        break
-                    engine.run_night_cycle(provider)
-                    self._notify()  # résultats de la nuit annoncés par le moteur
-                    if engine.check_and_set_winner() is not None:
-                        break
-                    self._pause(stop)
-
-                    deadline = time.time() + engine.debate_duration_s
-                    if gen is self._gen:
-                        self.debate_deadline = deadline
-                        self._notify()
-                    engine.run_day_cycle(provider, is_time_up=lambda: stop.is_set() or time.time() >= deadline)
-                    if gen is self._gen:
-                        self.debate_deadline = None
-                        self._notify()  # résultat du vote annoncé par le moteur
-                    if engine.check_and_set_winner() is not None:
-                        break
-                    engine.state.cycle += 1
-                    say("🌙 La nuit tombe, le village s'endort…")
-                    self._pause(stop)
+            # Boucle unique du moteur (QUAL-05) : la session n'y ajoute que ses annonces,
+            # ses pauses, le chrono du débat et l'arrêt sur abandon.
+            engine.play(provider, hooks=_SessionLoopHooks(self, gen, engine, stop, say))
         except Exception:
             # QUAL-01 : sans ce bloc, le thread mourait en silence et l'interface restait figée.
             logger.exception("Partie %s interrompue par une erreur de la boucle de jeu", self.game_id)

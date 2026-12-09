@@ -350,7 +350,7 @@ class CircuitBreakerTests(SimpleTestCase):
         from agents.client import TURN_DEADLINE_S, TurnDeadlineClient
         engine = GameEngine(rng=random.Random(1))
         engine.start("Umberto")
-        deadline = build_ai_provider(engine.state, fake=False)._client._client._client
+        deadline = build_ai_provider(engine.state, fake=False).ai._client._client._client
         self.assertIsInstance(deadline, TurnDeadlineClient)
         self.assertEqual(deadline.seconds, TURN_DEADLINE_S)
 
@@ -368,7 +368,7 @@ class BuildAIProviderTests(SimpleTestCase):
         from unittest import mock
         with mock.patch.dict(os.environ, {"GROQ_API_KEY": groq, "OPENROUTER_API_KEY": openrouter}):
             provider = build_ai_provider(self._state(), fake=False)
-        return provider._client._client._client._client  # Monitored → Budgeted → Deadline → fournisseurs
+        return provider.ai._client._client._client._client  # Monitored → Budgeted → Deadline → fournisseurs
 
     def test_both_keys_put_groq_first_and_openrouter_as_fallback(self):
         chain = self._chain(groq="g", openrouter="o")
@@ -443,7 +443,7 @@ class TokenBudgetWiringTests(SimpleTestCase):
 
     def _exhausted_provider(self, state, health):
         provider = build_ai_provider(state, fake=False, health=health, token_budget=100)
-        budgeted = provider._client._client
+        budgeted = provider.ai._client._client
 
         class MustNotBeCalled:
             def complete(self, system_prompt, user_content):
@@ -456,17 +456,17 @@ class TokenBudgetWiringTests(SimpleTestCase):
     def test_budget_is_given_by_the_caller(self):
         from agents.client import BudgetedClient
         provider = build_ai_provider(self._state(), fake=False, token_budget=1234)
-        self.assertIsInstance(provider._client._client, BudgetedClient)
-        self.assertEqual(provider._client._client.budget.limit, 1234)
+        self.assertIsInstance(provider.ai._client._client, BudgetedClient)
+        self.assertEqual(provider.ai._client._client.budget.limit, 1234)
 
     def test_default_budget_when_none_is_given(self):
         from agents.client import DEFAULT_TOKEN_BUDGET
         provider = build_ai_provider(self._state(), fake=False)
-        self.assertEqual(provider._client._client.budget.limit, DEFAULT_TOKEN_BUDGET)
+        self.assertEqual(provider.ai._client._client.budget.limit, DEFAULT_TOKEN_BUDGET)
 
     def test_each_game_gets_its_own_budget(self):
-        first = build_ai_provider(self._state(), fake=False)._client._client.budget
-        second = build_ai_provider(self._state(), fake=False)._client._client.budget
+        first = build_ai_provider(self._state(), fake=False).ai._client._client.budget
+        second = build_ai_provider(self._state(), fake=False).ai._client._client.budget
         self.assertIsNot(first, second)
 
     def test_exhausted_budget_makes_ai_pass_without_calling_the_provider_nor_alerting(self):
@@ -508,7 +508,7 @@ class TokenBudgetWiringTests(SimpleTestCase):
     def test_usage_reported_by_the_api_feeds_both_the_budget_and_the_cost_tracker(self):
         seen = []
         provider = build_ai_provider(self._state(), fake=False, on_usage=seen.append)
-        budgeted = provider._client._client
+        budgeted = provider.ai._client._client
         chain = budgeted._client._client  # sous l'échéance du tour (PERF-01)
         openrouter = chain if not hasattr(chain, "clients") else chain.clients[-1]
         openrouter.on_usage({"prompt_tokens": 30, "completion_tokens": 12, "total_tokens": 42})

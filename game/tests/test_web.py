@@ -49,6 +49,27 @@ class ViewTests(SimpleTestCase):
             resp = Client().post("/nouvelle-partie/", {"pseudo": pseudo})
             self.assertIn("erreur=pseudo-reserve", resp["Location"])
 
+    def test_reserved_pseudo_bypasses_are_refused(self):
+        # SEC-04 : ponctuation, accents, casse et identifiants internes ne contournent plus la liste.
+        for pseudo in ("Narrateur.", "NARRA-TEUR", "Inès", "INES", "ia_2", "IA 3", "human", "Hu-man"):
+            resp = Client().post("/nouvelle-partie/", {"pseudo": pseudo})
+            self.assertIn("erreur=pseudo-reserve", resp["Location"], pseudo)
+
+    def test_pseudo_outside_the_whitelist_is_refused(self):
+        # « Nаrrateur » avec un « а » cyrillique, chevrons, guillemets, emoji, ponctuation seule.
+        for pseudo in ("Nаrrateur", "<b>Alice</b>", 'Al"ice', "Alice 🐺", "...", "'-'"):
+            resp = Client().post("/nouvelle-partie/", {"pseudo": pseudo})
+            self.assertIn("erreur=pseudo-invalide", resp["Location"], pseudo)
+
+    def test_ordinary_pseudos_are_accepted(self):
+        for pseudo in ("Alice", "Jean-Éloïse", "D'Artagnan", "Joueur 42", "Iness", "Narratrice"):
+            resp = Client().post("/nouvelle-partie/", {"pseudo": pseudo})
+            self.assertEqual(resp["Location"], "/jouer/", pseudo)
+            session.abandon()
+
+    def test_invalid_pseudo_error_is_explained(self):
+        self.assertContains(Client().get("/?erreur=pseudo-invalide"), "que des lettres")
+
     def test_reserved_pseudo_error_is_explained(self):
         self.assertContains(Client().get("/?erreur=pseudo-reserve"), "déjà pris")
 
@@ -104,6 +125,16 @@ class ViewTests(SimpleTestCase):
         self.assertTrue(session.purged)
         self.assertFalse(session.active)
 
+    def test_another_visitor_cannot_abandon_the_game(self):
+        """Seul le propriétaire peut abandonner : sinon n'importe qui interromprait
+        (et effacerait) la partie d'un autre (mutant M06 de la campagne QUAL-03)."""
+        owner, intruder = Client(), Client()
+        owner.post("/nouvelle-partie/", WOLF_ALICE)
+        intruder.post("/abandonner/")
+        self.assertTrue(session.running)
+        self.assertFalse(session.purged)
+        self.assertTrue(session.is_owner(owner.session["player_key"]))
+
     def test_no_resume_link_after_abandon(self):
         owner = Client()
         owner.post("/nouvelle-partie/", WOLF_ALICE)
@@ -115,6 +146,9 @@ class ViewTests(SimpleTestCase):
 @override_settings(**FAST)
 class MalformedFrameTests(SimpleTestCase):
     """SEC-08 : une trame mal formée renvoie une erreur et la connexion reste utilisable."""
+
+    # Comme WebSocketTests : consumer Channels, donc accès à la base déclaré pour pytest-django.
+    databases = {"default"}
 
     def setUp(self):
         session.abandon()
@@ -254,6 +288,10 @@ class StartRateLimitTests(SimpleTestCase):
 
 @override_settings(**FAST)
 class WebSocketTests(SimpleTestCase):
+    # Channels recycle les connexions à la base (close_old_connections) à la fin d'un
+    # consumer : pytest-django l'interdit dans un SimpleTestCase sans cette déclaration.
+    databases = {"default"}
+
     def setUp(self):
         session.abandon()
         session.reset()
@@ -271,6 +309,10 @@ class WebSocketTests(SimpleTestCase):
         connected, _ = await comm.connect()
         self.assertFalse(connected)
 
+    # Débat d'une seconde : une partie peut durer jusqu'à 10 manches, et avec le
+    # débat de 5 s du reste de la classe elle dépassait parfois l'échéance du
+    # test sur une machine chargée (échec intermittent relevé par l'audit, QUAL-03).
+    @override_settings(DEBATE_DURATION_S=1)
     async def test_owner_receives_state_and_can_answer(self):
         from asgiref.sync import sync_to_async
 
@@ -286,7 +328,7 @@ class WebSocketTests(SimpleTestCase):
 
         # Réponds à chaque demande de l'humain jusqu'à la fin de partie.
         answered = 0
-        deadline = time.monotonic() + 30
+        deadline = time.monotonic() + 60
         while time.monotonic() < deadline:
             msg = await comm.receive_json_from(timeout=15)
             if msg["type"] == "error":
@@ -406,6 +448,10 @@ class WebSocketTests(SimpleTestCase):
 class HomeWarningTests(SimpleTestCase):
     def test_home_warns_that_all_other_players_are_ai(self):
         self.assertContains(Client().get("/"), "tous les autres joueurs sont des IA")
+
+    def test_home_warns_about_the_cold_start(self):
+        # QUAL-10 : mise en veille de l'offre gratuite signalée aux joueurs.
+        self.assertContains(Client().get("/"), "jusqu'à une minute")
 
 
 class PrivacyPageTests(SimpleTestCase):
@@ -536,6 +582,65 @@ class SelfHostedFontsTests(SimpleTestCase):
 
         for name in ("lilita-one-latin.woff2", "nunito-latin.woff2"):
             self.assertIsNotNone(finders.find(f"game/fonts/{name}"), name)
+
+
+class SecurityHeadersTests(SimpleTestCase):
+    """SEC-06 : politique de sécurité du contenu sur toutes les pages, sans script en ligne."""
+
+    def test_pages_send_a_strict_content_security_policy(self):
+        for url in ("/", "/confidentialite/", "/admin/login/"):
+            csp = Client().get(url).headers.get("Content-Security-Policy", "")
+            self.assertIn("default-src 'self'", csp, url)
+            self.assertIn("script-src 'self'", csp, url)
+            self.assertNotIn("unsafe-inline", csp, url)
+
+    @override_settings(**FAST)
+    def test_play_page_has_no_inline_event_handler(self):
+        owner = Client()
+        owner.post("/nouvelle-partie/", WOLF_ALICE)
+        html = owner.get("/jouer/").content.decode()
+        session.abandon()
+        self.assertNotIn("onsubmit=", html)
+        self.assertIn('data-confirm="Abandonner la partie ?"', html)
+
+
+class HealthCheckTests(SimpleTestCase):
+    """QUAL-11 : /healthz/ vérifie le moteur et le thread de jeu, pas seulement Django."""
+
+    def tearDown(self):
+        session.abandon()
+
+    def test_healthy_without_game(self):
+        session.abandon()
+        response = Client().get("/healthz/")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["status"], "ok")
+
+    @override_settings(**FAST)
+    def test_healthy_while_a_game_is_running(self):
+        Client().post("/nouvelle-partie/", WOLF_ALICE)
+        response = Client().get("/healthz/")
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.json()["partie_en_cours"])
+
+    def test_unhealthy_when_the_game_thread_is_dead(self):
+        from types import SimpleNamespace
+        from unittest import mock
+
+        # Session factice : modifier la vraie était instable, car le thread d'une partie
+        # d'un test précédent pouvait remettre `running` à False en se terminant.
+        with mock.patch("game.views.session", SimpleNamespace(running=True)), \
+                mock.patch("game.views.threading.enumerate", return_value=[]):
+            response = Client().get("/healthz/")
+        self.assertEqual(response.status_code, 503)
+        self.assertIn("thread de jeu arrêté", response.json()["problemes"][0])
+
+    def test_unhealthy_when_the_engine_is_broken(self):
+        from unittest import mock
+
+        with mock.patch("game.views.new_roster", side_effect=RuntimeError("cassé")):
+            response = Client().get("/healthz/")
+        self.assertEqual(response.status_code, 503)
 
 
 class ContrastTests(SimpleTestCase):

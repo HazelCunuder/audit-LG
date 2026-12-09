@@ -1,6 +1,8 @@
+import logging
+
 import pytest
 
-from agents.client import OpenRouterError
+from agents.client import GroqError, OpenRouterError
 from agents.provider import AIActionProvider
 from engine.models import Role
 
@@ -264,6 +266,47 @@ def test_first_night_reminder_disappears_once_the_village_has_spoken():
     provider = AIActionProvider(client, {"ia_1": "Baptiste"}, {"ia_1": Role.LOUP}, {"ia_1": "paranoiaque"})
     provider.get_action("ia_1", _first_night_context([{"author": "ia_2", "text": "Bonjour"}]))
     assert "jamais réuni" not in client.calls[0]["user_content"]
+
+
+def test_groq_failure_is_an_expected_failure_not_a_bug(caplog):
+    """QUAL-05 : l'except visait OpenRouterError seul ; une GroqError tombait
+    dans le « except Exception » réservé aux bugs."""
+    provider = AIActionProvider(FakeClient([GroqError("quota")]), {"ia_1": "Fatima"}, {"ia_1": Role.VILLAGEOIS}, {"ia_1": "stratege"})
+    with caplog.at_level(logging.ERROR, logger="agents.provider"):
+        result = provider.get_action("ia_1", {"phase": "jour_debat", "alive_players": [], "main_room_log": [], "self_role": "villageois"})
+    assert result is None
+    assert caplog.records == []
+
+
+def test_exhausted_token_budget_is_an_expected_failure_not_a_bug(caplog):
+    """COUT-01 + QUAL-05 : une fois le budget de la partie épuisé, chaque tour d'IA
+    lève TokenBudgetExceeded. L'IA passe son tour, sans « Erreur inattendue » ni
+    trace dans les journaux à chaque tour (MonitoredClient l'a signalé une fois)."""
+    from agents.client import TokenBudgetExceeded
+
+    provider = AIActionProvider(FakeClient([TokenBudgetExceeded("budget")]), {"ia_1": "Fatima"},
+                                {"ia_1": Role.VILLAGEOIS}, {"ia_1": "stratege"})
+    with caplog.at_level(logging.ERROR, logger="agents.provider"):
+        result = provider.get_action("ia_1", {"phase": "jour_debat", "alive_players": [], "main_room_log": [], "self_role": "villageois"})
+    assert result is None
+    assert caplog.records == []
+
+
+def test_unexpected_exception_is_logged(caplog):
+    provider = AIActionProvider(FakeClient([RuntimeError("bug")]), {"ia_1": "Fatima"}, {"ia_1": Role.VILLAGEOIS}, {"ia_1": "stratege"})
+    with caplog.at_level(logging.ERROR, logger="agents.provider"):
+        assert provider.get_action("ia_1", {"phase": "jour_debat", "alive_players": [], "main_room_log": [], "self_role": "villageois"}) is None
+    assert "Erreur inattendue" in caplog.text
+
+
+def test_set_player_name_makes_the_human_readable_in_the_history():
+    client = FakeClient(['{"message": null, "action": null}'])
+    provider = AIActionProvider(client, {"ia_1": "Fatima"}, {"ia_1": Role.VILLAGEOIS}, {"ia_1": "stratege"})
+    provider.set_player_name("human", "Capucine")
+    context = {"phase": "jour_debat", "self_role": "villageois", "alive_players": [{"id": "ia_1", "pseudo": "Fatima"}],
+               "main_room_log": [{"author": "human", "text": "bonjour"}]}
+    provider.get_action("ia_1", context)
+    assert '<message auteur="Capucine">bonjour</message>' in client.calls[0]["user_content"]
 
 
 def test_get_action_hides_hateful_ai_messages_but_keeps_the_action():

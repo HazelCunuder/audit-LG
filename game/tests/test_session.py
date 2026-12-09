@@ -147,6 +147,7 @@ class AIStatsTests(SimpleTestCase):
     def test_each_call_updates_the_model_and_cumulates_tokens(self):
         session.start("owner", "Alice")
         gen = session._gen
+        session.engine.state.phase = Phase.JOUR_DEBAT  # la nuit, le compteur est figé (FON-01)
         session._record_ai_call(gen, "vendor/model-a", {"prompt_tokens": 7, "completion_tokens": 3, "total_tokens": 10})
         session._record_ai_call(gen, "vendor/model-b", {"prompt_tokens": 4, "completion_tokens": 1})
         stats = session.snapshot()["ai_stats"]
@@ -159,14 +160,39 @@ class AIStatsTests(SimpleTestCase):
         session._record_ai_call(old_gen, "old", {"total_tokens": 99})
         self.assertEqual(session.snapshot()["ai_stats"]["total_tokens"], 0)
 
-    def test_stats_update_live_at_night_too(self):
-        # Badge de transparence pour l'humain, hors du jeu : il suit chaque appel,
-        # nuit comprise (avant, il restait figé sur « en attente d'un appel »).
+    def test_stats_frozen_at_night(self):
+        # FON-01 : la nuit, seuls les loups IA et la sorcière IA sont appelés. Le compteur
+        # ne doit pas bouger, sinon il révèle si la sorcière vit et ses potions restantes.
+        session.start("owner", "Alice")
+        gen = session._gen
+        session.engine.state.phase = Phase.JOUR_DEBAT
+        session._record_ai_call(gen, "jour", {"total_tokens": 10})
+        for phase in (Phase.NUIT_LOUPS, Phase.NUIT_SORCIERE):
+            session.engine.state.phase = phase
+            session._record_ai_call(gen, "nuit", {"total_tokens": 5})
+            self.assertEqual(session.snapshot()["ai_stats"], {"model": "jour", "calls": 1, "total_tokens": 10})
+
+    def test_night_calls_not_revealed_at_dawn(self):
+        # Publier le cumul au lever du jour trahirait aussi le nombre d'appels de la nuit.
+        session.start("owner", "Alice")
+        gen = session._gen
+        session.engine.state.phase = Phase.NUIT_SORCIERE
+        session._record_ai_call(gen, "nuit", {"total_tokens": 5})
+        session._record_ai_call(gen, "nuit", {"total_tokens": 5})
+        session.engine.state.phase = Phase.JOUR_DEBAT
+        self.assertEqual(session.snapshot()["ai_stats"]["calls"], 0)
+        session._record_ai_call(gen, "jour", {"total_tokens": 10})
+        self.assertEqual(session.snapshot()["ai_stats"], {"model": "jour", "calls": 1, "total_tokens": 10})
+
+    def test_full_total_shown_once_the_game_is_over(self):
         session.start("owner", "Alice")
         gen = session._gen
         session.engine.state.phase = Phase.NUIT_LOUPS
         session._record_ai_call(gen, "nuit", {"total_tokens": 5})
-        self.assertEqual(session.snapshot()["ai_stats"], {"model": "nuit", "calls": 1, "total_tokens": 5})
+        session.engine.state.phase = Phase.JOUR_VOTE
+        session._record_ai_call(gen, "jour", {"total_tokens": 10})
+        session.engine.state.phase = Phase.TERMINEE
+        self.assertEqual(session.snapshot()["ai_stats"], {"model": "jour", "calls": 2, "total_tokens": 15})
 
 
 @override_settings(FAKE_AI=True, FAKE_AI_DELAY_S=0.2, PHASE_PAUSE_S=0, HUMAN_TIMEOUT_S=5, DEBATE_DURATION_S=60,

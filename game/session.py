@@ -36,6 +36,11 @@ PHASE_LABELS = {
     Phase.TERMINEE: "Partie terminée",
 }
 WINNER_LABELS = {Camp.LOUPS: "Les Loups-Garous", Camp.VILLAGEOIS: "Le Village"}
+NIGHT_PHASES = (Phase.NUIT_LOUPS, Phase.NUIT_SORCIERE)
+
+
+def _add_call(stats: dict, model: str, tokens: int) -> dict:
+    return {"model": model, "calls": stats["calls"] + 1, "total_tokens": stats["total_tokens"] + tokens}
 
 # Garde-fous contre les parties fantômes (SEC-02). Réglables dans les settings
 # sans y être obligatoires : la valeur par défaut s'applique si le réglage manque.
@@ -111,8 +116,11 @@ class GameSession:
         self.human: HumanProvider | None = None
         self.thinking: str | None = None
         self.ai_health = AIHealth()
-        # Modèle utilisé et jetons cumulés de la partie, affichés en temps réel.
+        # Modèle utilisé et jetons cumulés de toute la partie (nuits comprises).
         self.ai_stats = {"model": None, "calls": 0, "total_tokens": 0}
+        # Ce qui est affiché au joueur pendant la partie : les appels de jour seulement.
+        # Les appels de nuit ne sont ajoutés qu'à la fin de la partie (FON-01).
+        self._day_ai_stats = {"model": None, "calls": 0, "total_tokens": 0}
         self._stats_lock = threading.Lock()
         self._gen = object()  # identifie la partie courante (les anciens threads s'arrêtent)
         # Identifiant public de la partie courante : nomme son groupe de diffusion et
@@ -355,21 +363,28 @@ class GameSession:
             return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else 0
 
         total = count("total_tokens") or count("prompt_tokens") + count("completion_tokens")
+        engine = self.engine
+        at_night = engine is not None and engine.state is not None and engine.state.phase in NIGHT_PHASES
         with self._stats_lock:
             if gen is not self._gen:
                 return  # appel d'une ancienne partie, déjà remplacée
-            self.ai_stats = {
-                "model": model,
-                "calls": self.ai_stats["calls"] + 1,
-                "total_tokens": self.ai_stats["total_tokens"] + total,
-            }
-        self.publish()
+            self.ai_stats = _add_call(self.ai_stats, model, total)
+            if not at_night:
+                self._day_ai_stats = _add_call(self._day_ai_stats, model, total)
+        if not at_night:
+            self.publish()
 
     def _public_ai_stats(self) -> dict:
-        """Badge de transparence destiné à l'humain, hors du jeu : mis à jour à
-        chaque appel, nuit comprise."""
+        """Badge de transparence « modèle · jetons » affiché au joueur.
+
+        Pendant la partie, il ne compte que les appels de jour. La nuit, seuls les
+        loups IA et la sorcière IA sont appelés : le nombre d'appels, même publié en
+        bloc au lever du jour, trahirait si la sorcière vit et ce qu'il lui reste de
+        potions (FON-01). Le total, nuits comprises, n'est affiché qu'à la fin de la
+        partie, quand tous les rôles sont révélés."""
+        over = self.finished
         with self._stats_lock:
-            return dict(self.ai_stats)
+            return dict(self.ai_stats if over else self._day_ai_stats)
 
     def snapshot(self) -> dict:
         if not self.active:

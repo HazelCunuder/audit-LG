@@ -31,7 +31,7 @@ def test_complete_returns_assistant_text_on_success():
     client = OpenRouterClient(models=["m/free"], api_key="k", session=session)
     assert client.complete("sys", "user") == "salut"
     assert session.requests[0]["json"]["model"] == "m/free"
-    assert session.requests[0]["timeout"] == 15.0
+    assert session.requests[0]["timeout"] == 8.0  # PERF-01 : délai HTTP de 8 s
 
 def test_complete_tries_the_next_model_after_the_first_fails():
     session = FakeSession([FakeResponse(500, {}), ok_response("secours")])
@@ -436,3 +436,101 @@ def test_cut_off_answer_is_shown_in_the_token_badge_and_logged(caplog):
     assert calls == [("openai/gpt-oss-20b", 1800), ("qwen/qwen3.8-27b", 10)]
     assert len(caplog.records) == 1
     assert "openai/gpt-oss-20b" in caplog.text and "400" in caplog.text
+
+
+# --- PERF-01 : échéance globale par tour d'IA -----------------------------------
+
+from agents.client import (  # noqa: E402
+    HTTP_TIMEOUT_S,
+    TURN_DEADLINE_S,
+    TurnDeadlineClient,
+)
+
+
+class SimClock:
+    def __init__(self):
+        self.now = 0.0
+
+    def __call__(self):
+        return self.now
+
+    def sleep(self, seconds):
+        self.now += seconds
+
+
+class OutageSession:
+    """Chaque requête consomme tout son délai puis échoue ; les modèles listés dans
+    `rate_limited` répondent 429 immédiatement avec l'attente demandée."""
+
+    def __init__(self, clock, rate_limited=None):
+        self.clock, self.rate_limited, self.timeouts = clock, rate_limited or {}, []
+
+    def post(self, url, json, headers, timeout):
+        self.timeouts.append(timeout)
+        if json["model"] in self.rate_limited:
+            return FakeResponse(429, {}, headers={"retry-after": str(self.rate_limited[json["model"]])})
+        self.clock.now += timeout
+        raise requests.Timeout("simulé")
+
+
+def _chain(clock, session):
+    kw = dict(api_key="k", session=session, sleep=clock.sleep, clock=clock)
+    groq = GroqClient(models=["qwen/qwen3.8-27b", "openai/gpt-oss-120b", "openai/gpt-oss-20b"], **kw)
+    openrouter = OpenRouterClient(models=["google/gemma-4-31b-it:free", "google/gemma-4-26b-a4b-it:free"], **kw)
+    return TurnDeadlineClient(FallbackClient([groq, openrouter], clock=clock), clock=clock)
+
+
+def test_a_total_outage_cannot_block_a_turn_beyond_the_deadline():
+    clock = SimClock()
+    session = OutageSession(clock, rate_limited={"qwen/qwen3.8-27b": 60, "google/gemma-4-31b-it:free": 60})
+    with pytest.raises(LLMProviderError):
+        _chain(clock, session).complete("s", "u")
+    assert clock.now <= TURN_DEADLINE_S  # avant PERF-01 : 210 s
+
+
+def test_each_request_is_limited_by_the_http_timeout_and_the_remaining_time():
+    clock = SimClock()
+    session = OutageSession(clock)
+    with pytest.raises(LLMProviderError):
+        _chain(clock, session).complete("s", "u")
+    assert session.timeouts == [HTTP_TIMEOUT_S, HTTP_TIMEOUT_S, TURN_DEADLINE_S - 2 * HTTP_TIMEOUT_S]
+    assert HTTP_TIMEOUT_S == 8.0 and TURN_DEADLINE_S == 20.0
+
+
+def test_rate_limit_wait_that_does_not_fit_is_skipped():
+    clock = SimClock()
+    session = FakeSession([FakeResponse(429, {}, headers={"retry-after": "30"})])
+    slept = []
+    client = GroqClient(models=["qwen/qwen3.8-27b"], api_key="k", session=session,
+                        sleep=slept.append, clock=clock)
+    with pytest.raises(GroqError):
+        client.complete("s", "u", deadline=clock() + TURN_DEADLINE_S)
+    assert slept == []  # on passe au fournisseur suivant au lieu d'attendre 30 s
+
+
+def test_short_rate_limit_wait_that_fits_is_kept():
+    # Intention d'origine conservée : quelques secondes de quota ne font pas passer le joueur.
+    clock = SimClock()
+    session = FakeSession([FakeResponse(429, {}, headers={"retry-after": "3"}),
+                           ok_response('{"message": null, "action": null}')])
+    client = GroqClient(models=["qwen/qwen3.8-27b"], api_key="k", session=session, sleep=clock.sleep, clock=clock)
+    assert client.complete("s", "u", deadline=clock() + TURN_DEADLINE_S) == '{"message": null, "action": null}'
+    assert clock.now == 3
+
+
+def test_fallback_does_not_start_a_provider_once_the_deadline_is_reached():
+    clock = SimClock()
+
+    class Slow:
+        def __init__(self):
+            self.calls = 0
+
+        def complete(self, system_prompt, user_content, deadline=None):
+            self.calls += 1
+            clock.now = deadline  # consomme tout le temps du tour
+            raise GroqError("trop lent")
+
+    first, second = Slow(), Slow()
+    with pytest.raises(LLMProviderError):
+        FallbackClient([first, second], clock=clock).complete("s", "u", deadline=clock() + TURN_DEADLINE_S)
+    assert (first.calls, second.calls) == (1, 0)

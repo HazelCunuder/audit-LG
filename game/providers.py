@@ -278,9 +278,15 @@ class AIHealth:
     """
 
     THRESHOLD = 2  # échecs consécutifs avant d'alerter (un raté isolé ne compte pas)
+    # Disjoncteur (PERF-01) : une fois l'IA jugée injoignable, les appels échouent
+    # tout de suite pendant ce délai au lieu d'attendre chacun l'échéance du tour
+    # (20 s). Sans lui, un vote avec 5 IA en panne durait encore 5 × 2 × 20 s.
+    COOLDOWN_S = 30.0
 
     def __init__(self):
         self.consecutive_failures = 0
+        # Instant (horloge monotone) avant lequel aucun appel n'est tenté, ou None.
+        self.retry_at: float | None = None
         # Budget de jetons de la partie épuisé (COUT-01). Ce n'est pas une panne :
         # le joueur en est informé par un message dédié, pas par « IA injoignables ».
         # Le budget ne se recharge pas : l'indicateur reste vrai jusqu'à la fin.
@@ -296,15 +302,23 @@ class AIHealth:
 
 class MonitoredClient:
     """Enveloppe un client LLM (Groq avec repli OpenRouter, ou OpenRouter seul) et
-    alimente AIHealth ; même interface `complete`."""
+    alimente AIHealth ; même interface `complete`.
 
-    def __init__(self, client, health: AIHealth):
+    Fait aussi office de disjoncteur (PERF-01) : quand l'IA est jugée injoignable,
+    les appels suivants échouent immédiatement pendant AIHealth.COOLDOWN_S, puis
+    un appel d'essai est retenté ; un succès referme le disjoncteur."""
+
+    def __init__(self, client, health: AIHealth, clock=time.monotonic):
         self._client = client
         self._health = health
+        self._clock = clock
 
     def complete(self, system_prompt: str, user_content: str) -> str:
         from agents.client import LLMProviderError, TokenBudgetExceeded
 
+        health = self._health
+        if health.retry_at is not None and self._clock() < health.retry_at:
+            raise LLMProviderError("IA injoignable : appel suspendu jusqu'au prochain essai")
         try:
             text = self._client.complete(system_prompt, user_content)
         except TokenBudgetExceeded as exc:
@@ -313,10 +327,24 @@ class MonitoredClient:
                 logger.warning("Budget de jetons de la partie épuisé, les IA passent leur tour : %s", exc)
             self._health.budget_exhausted = True
             raise
-        except LLMProviderError:
-            self._health.consecutive_failures += 1
+        except LLMProviderError as exc:
+            health.consecutive_failures += 1
+            if health.down:
+                # Journal pour l'exploitant, sans contenu de message : ouverture du
+                # disjoncteur, ou appel d'essai échoué qui le réarme.
+                probe = health.retry_at is not None
+                health.retry_at = self._clock() + health.COOLDOWN_S
+                logger.warning(
+                    "%s : IA injoignable après %d échecs consécutifs, appels suspendus pendant %.0f s (%s)",
+                    "Appel d'essai échoué" if probe else "Disjoncteur ouvert",
+                    health.consecutive_failures, health.COOLDOWN_S, exc,
+                )
             raise
-        self._health.consecutive_failures = 0
+        if health.retry_at is not None:
+            logger.info("Disjoncteur refermé : IA de nouveau joignable après %d échecs consécutifs",
+                        health.consecutive_failures)
+        health.consecutive_failures = 0
+        health.retry_at = None
         return text
 
 
@@ -337,6 +365,7 @@ def build_ai_provider(state, fake: bool, fake_delay_s: float = 0.4, health: AIHe
         GroqClient,
         OpenRouterClient,
         TokenBudget,
+        TurnDeadlineClient,
     )
     from agents.provider import AIActionProvider
 
@@ -357,7 +386,8 @@ def build_ai_provider(state, fake: bool, fake_delay_s: float = 0.4, health: AIHe
 
     ia = {pid: p for pid, p in state.players.items() if not p.is_human}
     provider = AIActionProvider(
-        MonitoredClient(BudgetedClient(client, budget), health or AIHealth()),
+        # Ordre : disjoncteur → budget → échéance du tour → fournisseurs (PERF-01).
+        MonitoredClient(BudgetedClient(TurnDeadlineClient(client), budget), health or AIHealth()),
         {pid: p.pseudo for pid, p in ia.items()},
         {pid: p.role for pid, p in ia.items()},
         {pid: p.personality for pid, p in ia.items()},

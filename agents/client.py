@@ -12,6 +12,15 @@ OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
 # 429 signale un quota du jour épuisé (attente de plusieurs minutes) : inutile
 # d'attendre, on passe au fournisseur suivant.
 MAX_RATE_LIMIT_WAIT_S = 60.0
+# Temps de réponse (PERF-01). Un tour d'IA dispose de TURN_DEADLINE_S secondes au
+# total, tous modèles et fournisseurs confondus ; chaque requête HTTP est limitée
+# à HTTP_TIMEOUT_S, et jamais au-delà du temps restant. Avant, les délais
+# s'additionnaient (15 s par modèle, attente de 60 s, deuxième passage, puis le
+# fournisseur de secours) : un tour en panne pouvait bloquer la partie 4 minutes.
+TURN_DEADLINE_S = 20.0
+HTTP_TIMEOUT_S = 8.0
+# En dessous de ce temps restant, inutile de lancer une requête de plus.
+MIN_REQUEST_S = 1.0
 GROQ_URL = "https://api.groq.com/openai/v1/chat/completions"
 # Plafond de jetons produits par réponse, raisonnement compris (COUT-02). Une
 # réponse attendue (message de 500 caractères au plus + action) tient en moins
@@ -74,12 +83,13 @@ class _ChatCompletionClient:
     def __init__(
         self,
         models: list[str] | None = None,
-        timeout: float = 15.0,
+        timeout: float = HTTP_TIMEOUT_S,
         api_key: str | None = None,
         session=None,
         on_usage=None,
         on_call=None,
         sleep=time.sleep,
+        clock=time.monotonic,
     ):
         configured = (
             models if models is not None
@@ -94,10 +104,11 @@ class _ChatCompletionClient:
         # Rappel optionnel (modèle réellement utilisé, usage) de chaque appel facturé (réponse 200, même coupée).
         self.on_call = on_call
         self._sleep = sleep
+        self._clock = clock
         # Attente demandée par le dernier refus pour quota par minute (429), sinon None.
         self._retry_after: float | None = None
 
-    def _post(self, model: str, system_prompt: str, user_content: str):
+    def _post(self, model: str, system_prompt: str, user_content: str, timeout: float | None = None):
         return self.session.post(
             self.URL,
             json={
@@ -110,10 +121,10 @@ class _ChatCompletionClient:
                 **self._generation_params(model),
             },
             headers={"Authorization": f"Bearer {self.api_key}"},
-            timeout=self.timeout,
+            timeout=self.timeout if timeout is None else timeout,
         )
 
-    def _attempt(self, model: str, system_prompt: str, user_content: str):
+    def _attempt(self, model: str, system_prompt: str, user_content: str, timeout: float | None = None):
         """Retourne le texte de l'assistant, ou None si la tentative a échoué.
 
         Un statut autre que 200, une réponse 200 au corps inattendu, et une
@@ -122,7 +133,7 @@ class _ChatCompletionClient:
         échouée.
         """
         try:
-            response = self._post(model, system_prompt, user_content)
+            response = self._post(model, system_prompt, user_content, timeout)
         except requests.RequestException:
             return None
         if response.status_code == 429:
@@ -180,13 +191,24 @@ class _ChatCompletionClient:
         except (TypeError, ValueError):
             return None
 
-    def _try_each_model(self, system_prompt: str, user_content: str) -> tuple[str | None, float | None]:
+    def _remaining(self, deadline: float | None) -> float | None:
+        return None if deadline is None else deadline - self._clock()
+
+    def _try_each_model(
+        self, system_prompt: str, user_content: str, deadline: float | None = None
+    ) -> tuple[str | None, float | None]:
         """Un passage sur tous les modèles. Retourne (texte, None) au premier
-        succès, sinon (None, plus courte attente demandée par un quota par minute)."""
+        succès, sinon (None, plus courte attente demandée par un quota par minute).
+        Avec une échéance, chaque requête est limitée au temps restant et le
+        passage s'arrête quand il ne reste plus assez de temps."""
         shortest_wait = None
         for model in self.models:
+            remaining = self._remaining(deadline)
+            if remaining is not None and remaining < MIN_REQUEST_S:
+                break
             self._retry_after = None
-            content = self._attempt(model, system_prompt, user_content)
+            timeout = None if remaining is None else min(self.timeout, remaining)
+            content = self._attempt(model, system_prompt, user_content, timeout)
             if content is not None:
                 return content, None
             wait = self._retry_after
@@ -194,14 +216,17 @@ class _ChatCompletionClient:
                 shortest_wait = wait if shortest_wait is None else min(shortest_wait, wait)
         return None, shortest_wait
 
-    def complete(self, system_prompt: str, user_content: str) -> str:
-        content, wait = self._try_each_model(system_prompt, user_content)
-        if content is None and wait is not None:
-            # Tous les modèles sont saturés pour quelques secondes (quota par
-            # minute) : on attend une fois puis on retente, plutôt que de faire
-            # « passer » le joueur. Sans ça, le débat s'effondrait en 2 s.
+    def complete(self, system_prompt: str, user_content: str, deadline: float | None = None) -> str:
+        content, wait = self._try_each_model(system_prompt, user_content, deadline)
+        remaining = self._remaining(deadline)
+        # Tous les modèles sont saturés pour quelques secondes (quota par minute) :
+        # on attend une fois puis on retente, plutôt que de faire « passer » le
+        # joueur. Avec une échéance (en partie), seulement si l'attente et une
+        # requête tiennent dans le temps restant ; sinon le fournisseur suivant
+        # prend le relais tout de suite (PERF-01).
+        if content is None and wait is not None and (remaining is None or wait + MIN_REQUEST_S <= remaining):
             self._sleep(wait)
-            content, _ = self._try_each_model(system_prompt, user_content)
+            content, _ = self._try_each_model(system_prompt, user_content, deadline)
         if content is not None:
             return content
 
@@ -264,19 +289,41 @@ class FallbackClient:
     secours indépendant (ex: OpenRouter) quand tous les modèles du premier
     fournisseur (Groq) sont à quota."""
 
-    def __init__(self, clients: list):
+    def __init__(self, clients: list, clock=time.monotonic):
         if not clients:
             raise ValueError("FallbackClient needs at least one client")
         self.clients = clients
+        self._clock = clock
 
-    def complete(self, system_prompt: str, user_content: str) -> str:
+    def complete(self, system_prompt: str, user_content: str, deadline: float | None = None) -> str:
         error: LLMProviderError | None = None
         for client in self.clients:
+            if deadline is not None and deadline - self._clock() < MIN_REQUEST_S:
+                break  # échéance du tour atteinte : inutile d'essayer le fournisseur suivant
             try:
-                return client.complete(system_prompt, user_content)
+                if deadline is None:
+                    return client.complete(system_prompt, user_content)
+                return client.complete(system_prompt, user_content, deadline=deadline)
             except LLMProviderError as exc:
                 error = exc
-        raise error
+        raise error or LLMProviderError("échéance du tour d'IA atteinte avant tout appel")
+
+
+class TurnDeadlineClient:
+    """Donne à chaque tour d'IA une échéance unique de `seconds` secondes (PERF-01).
+
+    L'échéance est transmise à toute la chaîne (modèles, attente sur quota,
+    fournisseur de secours) : le tour ne peut pas dépasser ce temps, quelles
+    que soient les pannes. Au-delà, l'IA passe son tour (repli du moteur).
+    """
+
+    def __init__(self, client, seconds: float = TURN_DEADLINE_S, clock=time.monotonic):
+        self._client = client
+        self.seconds = seconds
+        self._clock = clock
+
+    def complete(self, system_prompt: str, user_content: str) -> str:
+        return self._client.complete(system_prompt, user_content, deadline=self._clock() + self.seconds)
 
 
 # Budget de jetons d'une partie (COUT-01). Une partie normale consomme moins de

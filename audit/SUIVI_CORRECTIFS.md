@@ -9,15 +9,59 @@ Ce document complète [`RAPPORT_AUDIT.md`](RAPPORT_AUDIT.md) et [`REPARTITION_TA
 
 ## 1. Correctifs à ajouter (à traiter après le reste)
 
-| ID | Niveau proposé | Catégorie | Constat | Recommandation | Estimation | Origine |
-|---|---|---|---|---|---|---|
-| COUT-06 | 🟣 Majeure | Coûts | Aucun budget global : le budget de jetons de COUT-01 est **par partie**. Il empêche une partie de déraper, mais pas un grand nombre de parties normales d'épuiser le quota quotidien partagé (≈ 1 000 requêtes par jour et par modèle Groq, 50 par jour pour le compte OpenRouter gratuit). La limitation par IP (SEC-02) et le coupe-circuit (COUT-04) réduisent ce risque sans fixer de plafond de dépense. | Budget quotidien global, calculé à partir des jetons déjà enregistrés en base par le suivi des coûts (`monitoring`, table `RoundCost`, parties du jour). Au-delà : plus de nouvelle partie avec de vraies IA, message clair sur la page d'accueil, avertissement dans les journaux. Réglable par une variable d'environnement, comme `AI_TOKEN_BUDGET`. | 1 h | Revue de COUT-01 (9 déc. 2026) |
+| ID | Bloc | Niveau proposé | Catégorie | Constat | Recommandation | Correctif déjà prévu | Estimation | Origine |
+|---|---|---|---|---|---|---|---|---|
+| COUT-06 | P2 | 🟣 Majeure | Coûts | Aucun budget global : le budget de jetons de COUT-01 est **par partie**. Il empêche une partie de déraper, mais pas un grand nombre de parties normales d'épuiser le quota quotidien partagé (≈ 1 000 requêtes par jour et par modèle Groq, 50 par jour pour le compte OpenRouter gratuit). La limitation par IP (SEC-02) et le coupe-circuit (COUT-04) réduisent ce risque sans fixer de plafond de dépense. | Budget quotidien global, calculé à partir des jetons déjà enregistrés en base par le suivi des coûts (`monitoring`, table `RoundCost`, parties du jour). Au-delà : plus de nouvelle partie avec de vraies IA, message clair sur la page d'accueil, avertissement dans les journaux. Réglable par une variable d'environnement, comme `AI_TOKEN_BUDGET`. | Aucun : SEC-02 et COUT-04 réduisent le risque sans le couvrir | 1 h | Revue de COUT-01 (9 déc. 2026) |
+| FON-11 | P2 | 🔵 Mineure | Fonctionnel (prompts, cohérence du jeu) | Les IA savent qui est l'humain et le disent en jeu. Observé en réel le 9 déc. 2026 : « Camille, tu es le seul humain : as-tu une piste stratégique à partager ? ». Ce n'est pas une fuite (le joueur sait qu'il joue contre des IA), mais c'est incohérent : en jeu, tous les joueurs sont des villageois du même village, et l'humain se retrouve désigné et mis en avant. Deux causes : le prompt système annonce « un joueur humain et d'autres agents IA » (`agents/prompts.py`, `PROMPT_GENERAL_TEMPLATE`), et l'identifiant interne `human` apparaît dans chaque prompt (« Joueurs vivants : human (Camille), ia_1 (Ines)… »). | 1. Consigne : ne jamais parler de la nature des joueurs (humain ou IA) ni s'en servir comme argument ; tous les joueurs sont des villageois. La consigne AI Act (reconnaître être une IA si on le demande sincèrement) reste inchangée. 2. Ne plus montrer l'identifiant `human` aux IA : identifiants neutres et mélangés dans les prompts (par exemple `j1` à `j6`), traduits vers les vrais identifiants quand le moteur reçoit une cible. 3. Test qui vérifie qu'aucun prompt ne contient `human` ni « humain ». | Aucun. FON-09 (P2), QUAL-13 et QUAL-19 (P3) touchent les prompts sans couvrir ce point ; SEC-04 (P4) interdit seulement le **pseudo** `human`. | 1 h | Revue de PERF-01 (9 déc. 2026) |
 
 ---
 
 ## 2. Changelog
 
 Les commits sont listés du plus récent au plus ancien. Chaque entrée reprend le message de commit, puis le détail.
+
+### `fix(PERF-01): borner la durée d'un tour d'IA`
+
+**Problème.** Rien ne bornait la durée d'un tour d'IA. Le client essayait chaque modèle avec 15 s de délai réseau, pouvait attendre jusqu'à 60 s sur un quota par minute, refaisait un passage complet, puis recommençait chez le fournisseur de secours. En cas de panne, un tour durait jusqu'à 210 s, et une phase de vote (5 IA × 2 tentatives) jusqu'à 35 minutes, avec pour seul retour « X réfléchit… ». L'humain, lui, était limité à 75 s.
+
+**Changements.**
+
+| Zone | Fichiers | Changement |
+|---|---|---|
+| Échéance du tour | `agents/client.py`, `game/providers.py` | `TurnDeadlineClient` donne à chaque tour d'IA une échéance unique de 20 s (`TURN_DEADLINE_S`), transmise à toute la chaîne : modèles, attente sur quota et fournisseur de secours. Au-delà, l'IA passe son tour et le moteur applique son repli. |
+| Délai réseau | `agents/client.py` | Chaque requête HTTP est limitée à 8 s (`HTTP_TIMEOUT_S`, contre 15 s), et jamais au-delà du temps restant du tour. Aucune requête n'est lancée s'il reste moins d'1 s. |
+| Attente sur quota | `agents/client.py` | L'attente sur un quota par minute (429) n'est conservée que si elle tient dans le temps restant du tour : quelques secondes de quota ne font pas passer le joueur (intention d'origine du commit `40c5260`), mais une attente de 60 s n'est plus possible en partie. Sinon, le fournisseur suivant prend le relais tout de suite. Sans échéance (hors partie), le comportement est inchangé. |
+| Fournisseur de secours | `agents/client.py` | `FallbackClient` ne démarre plus un fournisseur une fois l'échéance du tour atteinte. |
+| Disjoncteur | `game/providers.py` | Après 2 échecs consécutifs (le seuil existant du bandeau « IA injoignables »), `MonitoredClient` fait échouer les appels immédiatement pendant 30 s (`AIHealth.COOLDOWN_S`) au lieu d'attendre 20 s chacun. Un appel d'essai est ensuite retenté : un succès referme le disjoncteur, un échec le réarme. L'épuisement du budget de jetons (COUT-01) ne le déclenche pas. Sans disjoncteur, un vote avec 5 IA en panne aurait encore duré 5 × 2 × 20 s = 200 s. |
+| Journaux | `game/providers.py` | Ouverture du disjoncteur et appel d'essai échoué journalisés en avertissement, fermeture en information, avec le nombre d'échecs et la cause, sans contenu de message. Un échec isolé et les échecs immédiats pendant le délai ne produisent pas de journal. |
+| Testabilité | `agents/client.py`, `game/providers.py` | Horloge injectable (`clock`) dans les clients et le disjoncteur, pour simuler les pannes sans attendre. |
+| Preuves | `audit/preuves/scripts/perf01_latence_pire_cas.py`, `verifications_complementaires.py`, `audit/preuves/README.md` | La preuve reproduit la chaîne de production (disjoncteur, échéance, Groq puis OpenRouter) et simule une vraie phase de vote, au lieu de calculer le vote par une formule. |
+
+**Tests.**
+- 274 tests `pytest` et 108 tests Django, tous verts.
+- Nouveaux tests (horloge simulée) :
+  - une panne totale ne dépasse pas l'échéance ;
+  - délais de chaque requête (8 s, 8 s, puis le temps restant) ;
+  - attente sur quota ignorée si elle ne tient pas, gardée si elle tient ;
+  - fournisseur de secours non démarré après l'échéance ;
+  - disjoncteur (échec immédiat pendant le délai, appel d'essai, réarmement, budget épuisé sans effet) ;
+  - journaux du disjoncteur (ouverture, essai échoué, fermeture, une fois chacun ; rien pour un échec isolé) ;
+  - échéance présente dans la chaîne de production.
+- Tests adaptés : délai HTTP de 8 s au lieu de 15 s ; nouvel essai après le délai du disjoncteur ; chaîne de clients avec un maillon de plus.
+- Vérification réelle avec un seul appel à travers toute la chaîne de production : réponse en 0,8 s, délai HTTP envoyé de 8 s.
+
+**Mesures** (`perf01_latence_pire_cas.py`, horloge simulée) :
+
+| Indicateur | Avant | Après | Objectif du rapport |
+|---|---|---|---|
+| Pire durée d'un tour d'IA | 210 s | 20 s | ≤ 20 s |
+| Pire durée d'une phase de vote (5 IA en panne, 2 tentatives chacune) | 2 100 s (35 min) | 40 s | ≤ 120 s |
+
+**Limites connues.**
+- Un tour d'IA commencé juste avant la fin du débat peut encore le prolonger de 20 s au plus : l'échéance du tour ne tient pas compte du temps de débat restant.
+- Le délai de `requests` s'applique à la connexion et à chaque lecture, pas au total d'une requête. C'est sans effet ici (la réponse arrive en un seul bloc), mais une réponse envoyée très lentement par morceaux pourrait dépasser 8 s.
+
+---
 
 ### `fix(COUT-02): borner la taille des réponses des IA`
 

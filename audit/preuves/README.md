@@ -52,7 +52,7 @@ python audit/preuves/scripts/qual08_selecteur_role.py              # capture qua
 | `sec04_pseudos_reserves.py` | SEC-04 | Pseudos « Narrateur. », cyrillique, « ia_2 » acceptés ; rendu dans le prompt |
 | `sec05_compte_admin.py` | SEC-05 | Mot de passe admin « 1 » accepté ; aucune limite de tentatives |
 | `sec08_trames_websocket.py` | SEC-08 | Trames mal formées qui font planter la connexion ; origine étrangère refusée |
-| `perf01_latence_pire_cas.py` | PERF-01 | 240 s pour un tour d'IA, 2 400 s pour un vote (horloge simulée) |
+| `perf01_latence_pire_cas.py` | PERF-01 | Pire durée d'un tour d'IA et d'une phase de vote quand les fournisseurs sont en panne, avec la chaîne de production (horloge simulée). Avant correction : 210 s et 35 min ; après : 20 s et 40 s |
 | `cout01_debat_sans_plafond.py` | COUT-01 | 301 appels pour un débat de 180 s quand l'humain est mort |
 | `cout_mesure_partie.py [parties] [latence]` | COUT-01, COUT-03 | Mesure de référence avant/après : appels et jetons par partie et par manche |
 | `agents_sorties_non_controlees.py` | COUT-02, FON-02, FON-03, FON-05, IA-01 | Messages des agents non contrôlés et sans limite, analyse JSON stricte, vote sans relance |

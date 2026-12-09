@@ -39,10 +39,12 @@ from agents.client import OpenRouterClient
 os.environ.pop("OPENROUTER_API_KEY", None)
 print("[COUT-05] clé OpenRouter sans variable :", OpenRouterClient(models=["m"]).api_key)
 
-# 6. Latence pire cas réelle 
+# 6. Latence pire cas d'un tour d'IA, avec la chaîne de production (échéance du tour, PERF-01)
 import requests
-from agents.client import GroqClient, FallbackClient
+from agents.client import GroqClient, FallbackClient, TurnDeadlineClient
 clock = [0.0]
+def now():
+    return clock[0]
 class R:
     def __init__(s, code, h=None): s.status_code, s.headers = code, h or {}
     def json(s): return {}
@@ -50,19 +52,21 @@ class Sess:
     def post(s, url, json, headers, timeout):
         if json["model"].endswith("a"):              # 1er modèle : 429 immédiat, retry-after 60
             return R(429, {"retry-after": "60"})
-        clock[0] += timeout; raise requests.Timeout() # autres modèles : délai dépassé (15 s)
+        clock[0] += timeout; raise requests.Timeout() # autres modèles : délai réseau dépassé
 sleep = lambda s: clock.__setitem__(0, clock[0] + s)
-mk = lambda cls: cls(models=["xa", "xb", "xc"], api_key="k", session=Sess(), sleep=sleep)
-try: FallbackClient([mk(GroqClient), mk(OpenRouterClient)]).complete("s", "u")
+def chain(session_cls):
+    mk = lambda cls: cls(models=["xa", "xb", "xc"], api_key="k", session=session_cls(), sleep=sleep, clock=now)
+    return TurnDeadlineClient(FallbackClient([mk(GroqClient), mk(OpenRouterClient)], clock=now), clock=now)
+try: chain(Sess).complete("s", "u")
 except Exception: pass
-print(f"[PERF-01] pire cas d'UN tour d'IA (3 modèles par fournisseur) : {clock[0]:.0f} s")
+print(f"[PERF-01] pire cas d'UN tour d'IA (3 modèles par fournisseur, 429 puis délais) : {clock[0]:.0f} s")
 clock[0] = 0.0
 class Sess2(Sess):
     def post(s, url, json, headers, timeout):
         clock[0] += timeout; raise requests.Timeout()
-try: FallbackClient([GroqClient(models=list("abc"), api_key="k", session=Sess2(), sleep=sleep), OpenRouterClient(models=list("abc"), api_key="k", session=Sess2(), sleep=sleep)]).complete("s", "u")
+try: chain(Sess2).complete("s", "u")
 except Exception: pass
-print(f"[PERF-01] si tous les modèles dépassent le délai (pas de 429, donc pas d'attente) : {clock[0]:.0f} s")
+print(f"[PERF-01] si tous les modèles dépassent le délai : {clock[0]:.0f} s")
 
 # 7. Contraste du bandeau « tous les autres joueurs sont des IA » (QUAL-07), formule WCAG 2
 import re

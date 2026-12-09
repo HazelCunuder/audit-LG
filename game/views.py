@@ -1,4 +1,6 @@
+import re
 import secrets
+import unicodedata
 
 from django.conf import settings
 from django.shortcuts import redirect, render
@@ -10,9 +12,38 @@ from engine.roster import PRENOMS
 from game.session import session
 
 MAX_PSEUDO_LEN = 20
+# Liste blanche (SEC-04) : lettres latines, accentuées comprises, chiffres, espace,
+# apostrophe et tiret. Les autres alphabets sont refusés : un « а » cyrillique
+# s'affiche comme un « a » latin et permettait d'imiter « Narrateur ».
+PSEUDO_ALLOWED = re.compile(r"[A-Za-zÀ-ÖØ-öø-ÿ0-9' -]+")
+
+
+def pseudo_skeleton(pseudo: str) -> str:
+    """Forme de comparaison d'un pseudo : NFKC, sans accents, sans casse, et réduite
+    aux lettres et chiffres. « Narrateur. », « NARRATEUR » et « Narra-teur » donnent
+    tous « narrateur » ; « Inès » donne « ines » ; « ia_2 » donne « ia2 »."""
+    text = unicodedata.normalize("NFKC", pseudo)
+    text = "".join(c for c in unicodedata.normalize("NFKD", text) if not unicodedata.combining(c))
+    return "".join(c for c in text.casefold() if c.isalnum())
+
+
 # Pseudos interdits à l'humain : le libellé des annonces du jeu (sinon ses messages
-# arriveraient aux IA comme des annonces du narrateur) et les prénoms des IA.
-RESERVED_PSEUDOS = {name.casefold() for name in (NARRATEUR_LABEL, *PRENOMS)}
+# arriveraient aux IA comme des annonces du narrateur), les prénoms des IA et les
+# identifiants internes que voient les modèles (« human », « ia_1 »…).
+RESERVED_PSEUDOS = {pseudo_skeleton(name) for name in (NARRATEUR_LABEL, *PRENOMS, "human")}
+RESERVED_ID = re.compile(r"ia\d+")
+
+
+def pseudo_error(pseudo: str) -> str | None:
+    """Code d'erreur affiché sur l'accueil, ou None si le pseudo est accepté."""
+    if not pseudo:
+        return "pseudo"
+    skeleton = pseudo_skeleton(pseudo)
+    if skeleton in RESERVED_PSEUDOS or RESERVED_ID.fullmatch(skeleton):
+        return "pseudo-reserve"
+    if not skeleton or not PSEUDO_ALLOWED.fullmatch(pseudo):
+        return "pseudo-invalide"
+    return None
 ROLE_CHOICES = [("aleatoire", "🎲 Aléatoire"), ("loup", "🐺 Loup-Garou"), ("sorciere", "🧪 Sorcière"), ("villageois", "🧑‍🌾 Villageois")]
 CHOOSABLE_ROLES = {"loup": Role.LOUP, "sorciere": Role.SORCIERE, "villageois": Role.VILLAGEOIS}
 
@@ -40,10 +71,9 @@ def home(request):
 @require_POST
 def new_game(request):
     pseudo = " ".join(request.POST.get("pseudo", "").split())[:MAX_PSEUDO_LEN]
-    if not pseudo:
-        return redirect("/?erreur=pseudo")
-    if pseudo.casefold() in RESERVED_PSEUDOS:
-        return redirect("/?erreur=pseudo-reserve")
+    error = pseudo_error(pseudo)
+    if error:
+        return redirect(f"/?erreur={error}")
     human_role = CHOOSABLE_ROLES.get(request.POST.get("role", ""))  # absent ou « aleatoire » : tirage au sort
     key = _owner(request) or secrets.token_urlsafe(16)
     request.session["player_key"] = key

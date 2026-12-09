@@ -47,6 +47,27 @@ class ViewTests(SimpleTestCase):
             resp = Client().post("/nouvelle-partie/", {"pseudo": pseudo})
             self.assertIn("erreur=pseudo-reserve", resp["Location"])
 
+    def test_reserved_pseudo_bypasses_are_refused(self):
+        # SEC-04 : ponctuation, accents, casse et identifiants internes ne contournent plus la liste.
+        for pseudo in ("Narrateur.", "NARRA-TEUR", "Inès", "INES", "ia_2", "IA 3", "human", "Hu-man"):
+            resp = Client().post("/nouvelle-partie/", {"pseudo": pseudo})
+            self.assertIn("erreur=pseudo-reserve", resp["Location"], pseudo)
+
+    def test_pseudo_outside_the_whitelist_is_refused(self):
+        # « Nаrrateur » avec un « а » cyrillique, chevrons, guillemets, emoji, ponctuation seule.
+        for pseudo in ("Nаrrateur", "<b>Alice</b>", 'Al"ice', "Alice 🐺", "...", "'-'"):
+            resp = Client().post("/nouvelle-partie/", {"pseudo": pseudo})
+            self.assertIn("erreur=pseudo-invalide", resp["Location"], pseudo)
+
+    def test_ordinary_pseudos_are_accepted(self):
+        for pseudo in ("Alice", "Jean-Éloïse", "D'Artagnan", "Joueur 42", "Iness", "Narratrice"):
+            resp = Client().post("/nouvelle-partie/", {"pseudo": pseudo})
+            self.assertEqual(resp["Location"], "/jouer/", pseudo)
+            session.abandon()
+
+    def test_invalid_pseudo_error_is_explained(self):
+        self.assertContains(Client().get("/?erreur=pseudo-invalide"), "que des lettres")
+
     def test_reserved_pseudo_error_is_explained(self):
         self.assertContains(Client().get("/?erreur=pseudo-reserve"), "déjà pris")
 

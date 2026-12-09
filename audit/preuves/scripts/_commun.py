@@ -15,7 +15,8 @@ sys.path.insert(0, str(ROOT))
 
 def setup(**env):
     defaults = {
-        "DJANGO_SETTINGS_MODULE": "config.settings",
+        # Réglages de test : clé jetable, « testserver » autorisé, pas de redirection HTTPS.
+        "DJANGO_SETTINGS_MODULE": "config.settings_test",
         "FAKE_AI": "1",
         "FAKE_AI_DELAY_S": "0",
         "PHASE_PAUSE_S": "0",

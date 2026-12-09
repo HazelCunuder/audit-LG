@@ -23,10 +23,12 @@ sauf trois écarts décidés après l'audit du 2026-11-06 :
 - audit du 2026-12-08 (QUAL-19) : une IA a écrit une réplique attribuée à
   un autre joueur ; le bloc général l'interdit désormais ;
 - audit du 2026-12-08 (COUT-03, plan de correction validé) : texte condensé
-  pour réduire le coût de chaque appel (prompt système de 1 105 à 833 jetons
+  pour réduire le coût de chaque appel (prompt système de 1 105 à 860 jetons
   en moyenne), sans retirer de règle ; les formulations vérifiées par
   tests/agents/test_prompts.py et test_prompt_rendering.py sont conservées
-  mot pour mot, car chacune corrige un défaut observé en jeu.
+  mot pour mot, car chacune corrige un défaut observé en jeu ;
+- audit du 2026-12-08 (FON-05) : le format de réponse nomme le JSON, exigé
+  par le mode JSON des fournisseurs (response_format, agents/client.py).
 Ne pas le reformuler ici sans décision d'équipe.
 
 PROMPT_GENERAL_TEMPLATE est un gabarit str.format() : les accolades de
@@ -54,7 +56,7 @@ Règles, dans toutes tes réponses :
 - Ne répète pas ce que tu as déjà dit (tes messages sont marqués « (toi) »).
 - Parle uniquement en ton nom : n'écris jamais de réplique à la place d'un autre joueur (pas de « Sarah : … ») ; pour reprendre ses propos, dis « Sarah a dit que… ».
 
-Format de réponse, obligatoire, sans texte autour :
+Format de réponse : un seul objet JSON, obligatoire, sans texte autour :
 {{"message": "...", "action": {{"type": "...", "target": "..."}} ou null}}
 - "message" : ce que tu dis (500 caractères au plus), ou null pour te taire.
 - "action" : seulement si la scène en demande une (types autorisés indiqués à chaque tour), sinon null."""

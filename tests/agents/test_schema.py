@@ -24,9 +24,47 @@ def test_parse_response_rejects_unknown_action_type():
     with pytest.raises(ResponseParseError):
         parse_response('{"message": null, "action": {"type": "fly_away", "target": null}}')
 
-def test_parse_response_rejects_surrounding_prose():
+# --- FON-05 : réponse valide entourée de texte ------------------------------
+
+_VOTE = '{"message": "Je vote Sarah.", "action": {"type": "day_vote", "target": "ia_2"}}'
+_VOTE_DICT = {"message": "Je vote Sarah.", "action": {"type": "day_vote", "target": "ia_2"}}
+
+
+@pytest.mark.parametrize("raw", [
+    f"Voici ma réponse : {_VOTE}",
+    f"```json\n{_VOTE}\n```",
+    f"<think>Sarah est suspecte.</think>\n{_VOTE}",
+    f"{_VOTE}\nJ'espère que ça vous convient.",
+    f"Je réponds {{comme demandé}} : {_VOTE}",  # accolades sans JSON dans la phrase
+])
+def test_parse_response_extracts_the_answer_from_surrounding_text(raw):
+    assert parse_response(raw) == _VOTE_DICT
+
+
+def test_draft_answer_inside_the_reasoning_is_ignored():
+    draft = '{"message": "Je vote Paul.", "action": {"type": "day_vote", "target": "ia_3"}}'
+    assert parse_response(f"<think>Brouillon : {draft} Non, plutôt Sarah.</think>{_VOTE}") == _VOTE_DICT
+
+
+def test_the_same_answer_repeated_is_accepted():
+    assert parse_response(f"{_VOTE}\n```json\n{_VOTE}\n```") == _VOTE_DICT
+
+
+def test_two_different_answers_are_rejected_rather_than_guessed():
+    other = '{"message": "Je vote Paul.", "action": {"type": "day_vote", "target": "ia_3"}}'
     with pytest.raises(ResponseParseError):
-        parse_response('Voici ma réponse: {"message": null, "action": null}')
+        parse_response(f"{_VOTE}\n{other}")
+
+
+@pytest.mark.parametrize("raw", [
+    'Voici ma réponse : {"message": "Je pense que',  # JSON tronqué
+    'Voici : {"message": null, "action": null, "extra": 1}',  # contrat non respecté
+    'Voici : {"message": null, "action": {"type": "fly_away", "target": null}}',
+    'Voici l\'action : {"type": "day_vote", "target": "ia_2"}',  # sous-objet seul
+])
+def test_extracted_text_still_goes_through_strict_validation(raw):
+    with pytest.raises(ResponseParseError):
+        parse_response(raw)
 
 def test_parse_response_rejects_non_dict_top_level_json():
     with pytest.raises(ResponseParseError):
@@ -165,3 +203,10 @@ def test_too_early_sentence_end_falls_back_to_a_word_cut():
     cut = truncate_message("Oui. " + "je ne sais pas trop quoi penser " * 30)
     assert cut.endswith("…")
     assert len(cut) > 250
+
+
+def test_extraction_is_logged_as_a_warning_to_measure_its_frequency(caplog):
+    # Sans configuration LOGGING, seuls les avertissements apparaissent dans les journaux.
+    with caplog.at_level("WARNING", logger="agents.schema"):
+        parse_response(f"Voici ma réponse : {_VOTE}")
+    assert "extraite d'un texte non conforme" in caplog.text

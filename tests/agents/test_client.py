@@ -534,3 +534,21 @@ def test_fallback_does_not_start_a_provider_once_the_deadline_is_reached():
     with pytest.raises(LLMProviderError):
         FallbackClient([first, second], clock=clock).complete("s", "u", deadline=clock() + TURN_DEADLINE_S)
     assert (first.calls, second.calls) == (1, 0)
+
+
+# --- FON-05 : mode JSON demandé aux fournisseurs ---------------------------
+
+@pytest.mark.parametrize("client_cls", [GroqClient, OpenRouterClient])
+def test_requests_ask_for_json_mode(client_cls):
+    session = FakeSession([FakeResponse(200, _ok_body())])
+    client_cls(models=["m"], api_key="k", session=session).complete("s", "u")
+    assert session.requests[0]["json"]["response_format"] == {"type": "json_object"}
+
+
+def test_json_validation_refusal_is_logged_and_the_next_model_answers(caplog):
+    refused = FakeResponse(400, {"error": {"code": "json_validate_failed", "message": "Failed to generate JSON"}})
+    session = FakeSession([refused, FakeResponse(200, _ok_body())])
+    client = GroqClient(models=["m1", "m2"], api_key="k", session=session)
+    with caplog.at_level("WARNING", logger="agents.client"):
+        assert client.complete("s", "u") == '{"message": null, "action": null}'
+    assert "m1 n'a pas produit de JSON valide" in caplog.text

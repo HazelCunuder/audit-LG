@@ -117,6 +117,11 @@ class _ChatCompletionClient:
                     {"role": "system", "content": system_prompt},
                     {"role": "user", "content": user_content},
                 ],
+                # Mode JSON (FON-05) : le fournisseur contraint la génération à un
+                # objet JSON valide. OpenRouter ignore ce champ pour les modèles qui
+                # ne le gèrent pas ; l'analyse côté serveur (agents/schema.py) reste
+                # tolérante à un texte autour.
+                "response_format": {"type": "json_object"},
                 **self.EXTRA_PAYLOAD,
                 **self._generation_params(model),
             },
@@ -140,6 +145,10 @@ class _ChatCompletionClient:
             self._retry_after = self._parse_retry_after(response)
             return None
         if response.status_code != 200:
+            if self._error_code(response) == "json_validate_failed":
+                # Mode JSON : le modèle a produit autre chose qu'un objet JSON, le
+                # fournisseur refuse la réponse. Le modèle suivant répond à sa place.
+                logger.warning("%s n'a pas produit de JSON valide : modèle suivant.", model)
             return None
         try:
             body = response.json()
@@ -183,6 +192,13 @@ class _ChatCompletionClient:
             self.on_call(model, body.get("usage"))
         except Exception:
             pass  # l'affichage ne doit jamais faire échouer un appel au LLM
+
+    @staticmethod
+    def _error_code(response) -> str | None:
+        try:
+            return response.json()["error"]["code"]
+        except (AttributeError, KeyError, TypeError, ValueError):
+            return None
 
     @staticmethod
     def _parse_retry_after(response) -> float | None:

@@ -20,7 +20,47 @@ Ce document complète [`RAPPORT_AUDIT.md`](RAPPORT_AUDIT.md) et [`REPARTITION_TA
 
 Les commits sont listés du plus récent au plus ancien. Chaque entrée reprend le message de commit, puis le détail.
 
-### `fix(COUT-03): window the AI history and condense the system prompt`
+### `fix(FON-05): ask providers for JSON mode and extract the answer from surrounding text`
+
+**Problème.** L'analyse des réponses exigeait du JSON pur. Une réponse valide entourée d'un bloc ```` ```json ````, précédée d'un raisonnement `<think>…</think>` ou d'une phrase (« Voici ma réponse : ») était rejetée en bloc. L'appel était payé et le tour perdu ; pour un vote, l'appel était relancé, donc payé deux fois.
+
+**Changements.**
+
+| Zone | Fichiers | Changement |
+|---|---|---|
+| Mode JSON | `agents/client.py` | Chaque requête demande `response_format: {"type": "json_object"}`, à Groq comme à OpenRouter : le fournisseur contraint la génération à un objet JSON valide. OpenRouter ignore ce champ pour les modèles qui ne le gèrent pas. |
+| Refus du fournisseur | `agents/client.py` | Si un modèle produit malgré tout autre chose que du JSON, Groq refuse la réponse (`json_validate_failed`). Le modèle suivant répond dans le même tour, au lieu d'un tour perdu, et un avertissement est journalisé. |
+| Prompt | `agents/prompts.py` | La ligne de format dit « un seul objet JSON » : le mode JSON exige que le mot JSON figure dans les messages. |
+| Analyse tolérante | `agents/schema.py` | Si le texte n'est pas du JSON pur, on retire le raisonnement `<think>…</think>` (il peut contenir un brouillon), puis on cherche les objets JSON complets ayant exactement les clés du contrat. Une seule réponse possible : elle passe la validation stricte habituelle. Aucune, ou plusieurs réponses différentes : rejet, sans deviner. Chaque extraction est journalisée en avertissement : le projet n'a pas de configuration `LOGGING`, seuls les avertissements apparaissent dans les journaux. On peut ainsi mesurer la fréquence du cas en production. |
+
+**Alternatives écartées.**
+- Sorties structurées (`response_format: json_schema`, strictes) : elles garantiraient aussi les clés et les types d'action, mais leur prise en charge varie selon le modèle. Un modèle qui ne les gère pas échouerait à chaque appel. Le contrat est déjà validé strictement côté serveur, pour un gain faible sur un constat mineur.
+- Récupérer la génération refusée par Groq (`failed_generation`) au lieu d'appeler le modèle suivant : un appel de moins dans un cas rare, mais le client dépendrait alors du contrat de réponse, et une génération inexploitable ferait perdre le tour.
+
+**Pourquoi les deux.** Le mode JSON évite le problème à la source sur les modèles qui le gèrent. L'analyse tolérante couvre les modèles de secours OpenRouter, pour lesquels le champ peut être ignoré. La validation stricte des clés, des types et des actions n'est pas assouplie.
+
+**Tests.**
+- 326 tests `pytest` et 108 tests Django, tous verts.
+- Le test `test_parse_response_rejects_surrounding_prose` est remplacé, comme le recommandait l'audit.
+- Nouveaux tests :
+  - extraction depuis une phrase, un bloc ```` ```json ````, un `<think>`, un texte après la réponse, des accolades sans JSON ;
+  - brouillon dans le raisonnement ignoré ;
+  - même réponse répétée acceptée ;
+  - deux réponses différentes rejetées ;
+  - JSON tronqué, clés en trop, action inconnue et sous-objet seul toujours rejetés ;
+  - `response_format` envoyé aux deux fournisseurs ;
+  - refus `json_validate_failed` journalisé, puis réponse du modèle suivant ;
+  - extraction journalisée en avertissement.
+- Preuve `agents_sorties_non_controlees.py` : les 3 cas FON-05 passent de `[FAILLE CONFIRMÉE]` à `[non reproduit]`.
+- Vérification réelle avec 3 appels (`cout02_sortie_reelle.py`, un par modèle Groq, avec la requête de production) : `qwen/qwen3.8-27b`, `openai/gpt-oss-120b` et `openai/gpt-oss-20b` acceptent le mode JSON et renvoient un JSON valide. Le second passage, avec `--openrouter`, a refait ces 3 appels Groq : 8 appels réels au total pour ce correctif.
+
+**Limites connues.**
+- Modèles OpenRouter non vérifiés en réel : les 2 appels de `cout02_sortie_reelle.py --openrouter` ont reçu un refus 429 de l'hébergeur gratuit, sans rapport avec le mode JSON. OpenRouter ignore les paramètres qu'un hébergeur ne gère pas (sauf `require_parameters`, non utilisé) : s'ils ignorent le mode JSON, l'analyse tolérante prend le relais ; s'ils le refusaient par une erreur, le client passerait au modèle suivant. À vérifier avec `cout02_sortie_reelle.py --openrouter` (2 appels).
+- Quand Groq refuse une génération (`json_validate_failed`), la réponse 400 ne transmet pas d'usage : ces jetons ne sont pas comptés dans le budget de la partie. Le cas est rare, puisque le mode JSON contraint la génération.
+- Un `<think>` non fermé n'est pas retiré. Ce cas correspond à une réponse coupée, déjà écartée par la vérification `finish_reason: length` (COUT-02).
+- Une réponse vraiment invalide (cible inconnue, pseudo au lieu de l'identifiant) reste refusée : c'est l'objet de FON-03.
+
+### `fix(COUT-03): window for AI history and reduce  system prompt`
 
 **Problème.** Chaque appel à une IA renvoyait toute la partie depuis le début, plus un prompt système d'environ 1 100 jetons. Sur une partie longue, l'historique grossissait d'environ 530 jetons par jour de débat. Depuis COUT-01, les parties durent 2 à 3 manches : le prompt système, renvoyé à l'identique à chaque appel, représentait 75 % des jetons envoyés.
 

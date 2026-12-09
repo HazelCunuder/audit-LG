@@ -32,7 +32,7 @@ MUTANTS = [
   ("M09", "game/session.py", "            reveal = over or not p.alive or p.id == me.id or (wolf_visible and p.role == Role.LOUP)", "            reveal = True", "Tous les rôles révélés au navigateur"),
   ("M10", "game/views.py", "    if skeleton in RESERVED_PSEUDOS or RESERVED_ID.fullmatch(skeleton):", "    if False:", "Pseudos réservés acceptés"),
   ("M11", "agents/provider.py", "escaped_text = html.escape(text, quote=False)", "escaped_text = text", "Balisage anti-injection non échappé"),
-  ("M12", "game/session.py", "        self.clients: int = getattr(self, \"clients\", 0)", "        self.clients: int = getattr(self, \"clients\", 0) + 1", "Compteur de clients faussé entre deux parties"),
+  ("M12", "game/session.py", "            self.clients = 0", "            pass", "Compteur de clients faussé entre deux parties"),
   ("M13", "game/session.py", "            \"ai_stats\": self._public_ai_stats(),", "            \"ai_stats\": self._public_ai_stats() if not self.engine.state.phase.value.startswith('nuit') else {\"model\": None, \"calls\": 0, \"total_tokens\": 0},", "Compteur remis à zéro la nuit au lieu d'être figé (FON-01)"),
   ("M14", "engine/day.py", "        response = request_with_retry(provider, player_id, context, attempts=2)", "        response = request_with_retry(provider, player_id, context, attempts=1)", "Plus de relance pour le vote"),
   ("M15", "engine/night.py", "    if not witch.witch_poison_used and not blind_ai_witch:", "    if not blind_ai_witch:", "Poison réutilisable"),

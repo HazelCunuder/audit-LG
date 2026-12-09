@@ -13,4 +13,3 @@ ignore = ["E731"]
 # Remarques connues, rattachées à un constat de l'audit et corrigées par la
 # personne qui possède le fichier : retirer la ligne une fois le constat traité.
 "engine/roster.py" = ["B905"]   # FON-06 / QUAL-15 (P3) : zip(PRENOMS, ...) sera réécrit
-"game/session.py" = ["B023"]    # QUAL-05 (P1 + P4) : capture de `deadline` dans la boucle de partie

@@ -15,11 +15,11 @@ import random
 
 import pytest
 
-from engine.engine import GameEngine
+from engine.engine import MAX_CYCLES, GameEngine, GameLoopHooks
 from engine.models import Camp, Phase, Role
+from engine.victory import check_victory
 
 GAMES = 300
-MAX_CYCLES = 10  # comme la boucle de production (game/session.py)
 DEBATE_TURNS = 12  # tours de parole par jour (remplace l'horloge, pour aller vite)
 HUMAN_ROLES = [None, Role.LOUP, Role.SORCIERE, Role.VILLAGEOIS]
 
@@ -88,30 +88,29 @@ def _check_end(state, winner) -> None:
         assert len(wolves) > len(others), "victoire des loups sans supériorité numérique"
 
 
-def play_checked_game(seed: int) -> Camp:
-    """Joue une partie complète en vérifiant les invariants ; retourne le vainqueur."""
-    rng = random.Random(seed)
-    engine = GameEngine(debate_duration_s=0, rng=random.Random(seed + 10_000))
-    state = engine.start("Camille", human_role=HUMAN_ROLES[seed % len(HUMAN_ROLES)])
-    players = ChaoticPlayers(engine, rng)
+class InvariantChecks(GameLoopHooks):
+    """Vérifie les invariants aux points d'accroche de la boucle unique du moteur,
+    celle que le serveur utilise aussi (QUAL-05) : on teste la vraie boucle de partie."""
 
-    # Distribution : 6 joueurs, 2 loups, 1 sorcière, 3 villageois, un seul humain.
-    roles = sorted(p.role.value for p in state.players.values())
-    assert roles == ["loup", "loup", "sorciere", "villageois", "villageois", "villageois"]
-    assert sum(p.is_human for p in state.players.values()) == 1
+    def __init__(self, state):
+        self.state = state
+        self.witch = next(p for p in state.players.values() if p.role == Role.SORCIERE)
+        self.heal_uses = self.poison_uses = 0
+        self.nights = self.days = 0
+        # Ordre des phases : nuit, jour, nuit, jour… jusqu'à la victoire.
+        self.expected = "nuit"
 
-    heal_uses = poison_uses = 0
-    winner = engine.check_and_set_winner()
-    assert winner is None, "partie gagnée avant d'avoir commencé"
+    # --- nuit -----------------------------------------------------------------
+    def night_falls(self):
+        witch = self.witch
+        self.before = _alive(self.state)
+        self.heal_before, self.poison_before = witch.witch_heal_used, witch.witch_poison_used
 
-    for _ in range(MAX_CYCLES):
-        # --- nuit -------------------------------------------------------------
-        before = _alive(state)
-        witch = next(p for p in state.players.values() if p.role == Role.SORCIERE)
-        heal_before, poison_before = witch.witch_heal_used, witch.witch_poison_used
-
-        dead = engine.run_night_cycle(players)
-
+    def night_ended(self, dead, winner):
+        state, witch, before = self.state, self.witch, self.before
+        self.nights += 1
+        assert self.expected == "nuit", f"nuit jouée alors qu'on attendait : {self.expected}"
+        self.expected = "jour" if winner is None else "fin"
         assert len(dead) <= 2, f"{len(dead)} morts en une nuit"
         assert len(dead) == len(set(dead))
         assert set(dead) <= before, "un joueur déjà mort meurt une deuxième fois"
@@ -119,12 +118,14 @@ def play_checked_game(seed: int) -> Camp:
         assert state.last_wolf_target in before
         assert state.players[state.last_wolf_target].role != Role.LOUP, "les loups ont visé un loup"
         # Potions : une fois utilisée, une potion reste utilisée et ne sert plus.
+        heal_before, poison_before = self.heal_before, self.poison_before
         assert not (heal_before and not witch.witch_heal_used)
         assert not (poison_before and not witch.witch_poison_used)
-        heal_uses += witch.witch_heal_used and not heal_before
-        poison_uses += witch.witch_poison_used and not poison_before
-        assert heal_uses <= 1 and poison_uses <= 1, "une potion a servi deux fois"
-        tonight = [a for a in state.night_actions.get(witch.id, []) if a["cycle"] == state.cycle]
+        self.heal_uses += witch.witch_heal_used and not heal_before
+        self.poison_uses += witch.witch_poison_used and not poison_before
+        assert self.heal_uses <= 1 and self.poison_uses <= 1, "une potion a servi deux fois"
+        tonight = [a for a in state.night_actions.get(witch.id, [])
+                   if a["cycle"] == state.cycle and a["type"].startswith("witch_")]
         poisoned = next((a["target"] for a in tonight if a["type"] == "witch_poison"), None)
         if poisoned is not None:
             assert poisoned != witch.id, "la sorcière s'est empoisonnée"
@@ -137,37 +138,61 @@ def play_checked_game(seed: int) -> Camp:
                 assert state.last_wolf_target not in dead, "soin utilisé, victime morte quand même"
         elif not tonight:
             assert state.last_wolf_target in dead, "victime des loups vivante sans soin"
+        _check_winner(state, winner)
 
-        winner = engine.check_and_set_winner()
-        if winner is not None:
-            break
+    # --- jour -----------------------------------------------------------------
+    def day_starts(self):
+        self.before = _alive(self.state)
+        self.log_size = len(self.state.main_room_log)
+        turns = iter(range(DEBATE_TURNS + 1))  # tours de parole au lieu de l'horloge
+        return lambda: next(turns) >= DEBATE_TURNS
 
-        # --- jour -------------------------------------------------------------
-        before = _alive(state)
-        log_size = len(state.main_room_log)
-        turns = iter(range(DEBATE_TURNS + 1))
-        eliminated, fallback_used = engine.run_day_cycle(players, is_time_up=lambda t=turns: next(t) >= DEBATE_TURNS)
-
+    def day_ended(self, eliminated, fallback_used, winner):
+        state, before = self.state, self.before
+        self.days += 1
+        assert self.expected == "jour", f"jour joué alors qu'on attendait : {self.expected}"
+        self.expected = "nuit" if winner is None else "fin"
         after = _alive(state)
         assert after <= before, "un mort est revenu à la vie"
         assert len(before - after) <= 1, "plus d'un éliminé en une journée"
         assert (before - after) == ({eliminated} if eliminated else set())
         assert set(fallback_used) <= before
         # Le dépouillement publié : chaque vivant vote une fois, jamais contre lui-même.
-        ballots_lines = [e["text"] for e in state.main_room_log[log_size:] if e["text"].startswith("🗳️ Votes")]
+        ballots_lines = [e["text"] for e in state.main_room_log[self.log_size:] if e["text"].startswith("🗳️ Votes")]
         if len(before) == 2:
             # À deux, pas de vote : il finirait forcément à égalité (FON-10).
             assert ballots_lines == [] and eliminated is None and fallback_used == []
         else:
             assert len(ballots_lines) == 1, "le vote du jour n'a pas été publié une fois exactement"
             _check_ballots(ballots_lines[0], state, before)
+        _check_winner(state, winner)
 
-        winner = engine.check_and_set_winner()
-        if winner is not None:
-            break
-        state.cycle += 1
 
+def _check_winner(state, winner) -> None:
+    """Le moteur annonce un vainqueur exactement quand la règle de victoire le dit."""
+    assert winner == check_victory(state)
+    if winner is not None:
+        _check_end(state, winner)
+
+
+def play_checked_game(seed: int) -> Camp:
+    """Joue une partie complète en vérifiant les invariants ; retourne le vainqueur."""
+    rng = random.Random(seed)
+    engine = GameEngine(debate_duration_s=0, rng=random.Random(seed + 10_000))
+    state = engine.start("Camille", human_role=HUMAN_ROLES[seed % len(HUMAN_ROLES)])
+
+    # Distribution : 6 joueurs, 2 loups, 1 sorcière, 3 villageois, un seul humain.
+    roles = sorted(p.role.value for p in state.players.values())
+    assert roles == ["loup", "loup", "sorciere", "villageois", "villageois", "villageois"]
+    assert sum(p.is_human for p in state.players.values()) == 1
+    assert engine.check_and_set_winner() is None, "partie gagnée avant d'avoir commencé"
+
+    checks = InvariantChecks(state)
+    winner = engine.play(ChaoticPlayers(engine, rng), max_cycles=MAX_CYCLES, hooks=checks)
+
+    assert checks.expected == "fin", f"partie arrêtée alors qu'on attendait : {checks.expected}"
     assert winner is not None, f"pas de vainqueur après {MAX_CYCLES} manches"
+    assert winner == state.winner
     _check_end(state, winner)
     return winner
 

@@ -83,6 +83,23 @@ class IdleAbandonTests(SimpleTestCase):
         time.sleep(0.4)
         self.assertTrue(session.running)
 
+    def test_clients_of_a_previous_game_do_not_count_for_the_new_one(self):
+        """SEC-01 : un onglet de l'ancienne partie ne maintient pas la nouvelle en vie,
+        et sa déconnexion ne la fait pas abandonner."""
+        session.start("alice", "Alice")
+        old_game = session.game_id
+        session.client_connected(old_game)
+        session.abandon()
+        session.start("bob", "Bob")
+        self.assertNotEqual(session.game_id, old_game)
+        self.assertEqual(session.clients, 0)
+
+        session.client_connected(session.game_id)
+        session.client_disconnected(old_game)  # l'onglet d'Alice se ferme
+        time.sleep(0.4)
+        self.assertTrue(session.running)
+        self.assertEqual(session.clients, 1)
+
     def test_game_kept_while_another_client_is_connected(self):
         session.start("owner", "Alice")
         session.client_connected()

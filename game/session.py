@@ -12,6 +12,7 @@ import json
 import random
 import threading
 import time
+import uuid
 
 from channels.layers import get_channel_layer
 from django.conf import settings
@@ -21,7 +22,10 @@ from engine.models import Camp, Phase, Role
 from monitoring.cost import RoundCostTracker
 from game.providers import AIHealth, HumanProvider, RouterProvider, build_ai_provider
 
-GROUP = "game"
+# Préfixe du groupe de diffusion : chaque partie a son propre groupe
+# (`game-<identifiant>`), pour qu'un onglet resté ouvert sur une ancienne partie
+# ne reçoive jamais l'état de la suivante (SEC-01).
+GROUP_PREFIX = "game-"
 ROLE_LABELS = {Role.LOUP: "Loup-Garou", Role.SORCIERE: "Sorcière", Role.VILLAGEOIS: "Villageois"}
 PHASE_LABELS = {
     Phase.NUIT_LOUPS: "Nuit — les loups",
@@ -48,6 +52,9 @@ class GameSession:
         self.ai_stats = {"model": None, "calls": 0, "total_tokens": 0}
         self._stats_lock = threading.Lock()
         self._gen = object()  # identifie la partie courante (les anciens threads s'arrêtent)
+        # Identifiant public de la partie courante : nomme son groupe de diffusion et
+        # permet aux consumers de vérifier qu'ils parlent bien de cette partie.
+        self.game_id: str = uuid.uuid4().hex
         self._stop = threading.Event()
         self.running = False
         self.debate_deadline: float | None = None
@@ -67,8 +74,17 @@ class GameSession:
     def finished(self) -> bool:
         return self.active and self.engine.state.phase == Phase.TERMINEE
 
+    @property
+    def group(self) -> str:
+        return GROUP_PREFIX + self.game_id
+
     def is_owner(self, key: str | None) -> bool:
         return self.active and key is not None and key == self.owner
+
+    def is_current(self, game_id: str | None, key: str | None) -> bool:
+        """Vrai si la connexion (partie suivie, clé du joueur) concerne la partie en cours
+        et appartient à son propriétaire. Vérifié à chaque envoi et à chaque action reçue."""
+        return game_id == self.game_id and self.is_owner(key)
 
     # --- démarrage / arrêt --------------------------------------------------
     def start(self, owner: str, pseudo: str, human_role: Role | None = None) -> bool:
@@ -83,7 +99,13 @@ class GameSession:
             old_human = self.human
             if old_human:
                 old_human.cancel()
+            old_group = self.group
             self.reset()
+            # Les compteurs de présence et le minuteur d'abandon appartiennent à
+            # l'ancienne partie : ses onglets ne doivent pas maintenir celle-ci en vie.
+            self._cancel_idle_timer()
+            self.clients = 0
+            self._close_group(old_group)
             self.owner = owner
             gen, stop = self._gen, self._stop
             self.engine = GameEngine(debate_duration_s=settings.DEBATE_DURATION_S, rng=random.Random())
@@ -119,15 +141,22 @@ class GameSession:
         self.thinking = None
 
     # --- présence du client -------------------------------------------------
-    def client_connected(self) -> None:
+    def client_connected(self, game_id: str | None = None) -> None:
         with self._lock:
+            if game_id is not None and game_id != self.game_id:
+                return  # connexion à une partie déjà remplacée
             self.clients += 1
             self._cancel_idle_timer()
 
-    def client_disconnected(self) -> None:
+    def client_disconnected(self, game_id: str | None = None) -> None:
         """Quand le dernier client part, abandonne la partie après un délai de grâce
-        (laisse le temps de recharger la page) pour ne pas consommer de jetons dans le vide."""
+        (laisse le temps de recharger la page) pour ne pas consommer de jetons dans le vide.
+
+        La déconnexion d'un onglet d'une ancienne partie est ignorée : elle ne doit
+        ni décompter ni abandonner la partie en cours."""
         with self._lock:
+            if game_id is not None and game_id != self.game_id:
+                return
             self.clients = max(0, self.clients - 1)
             if self.clients or not self.running:
                 return
@@ -199,7 +228,10 @@ class GameSession:
         loop = self.loop
         if not self.active or loop is None or loop.is_closed():
             return  # aucun client connecté : il recevra l'état complet à sa connexion
+        game_id = self.game_id
         payload = self.snapshot()
+        if game_id != self.game_id:
+            return  # une autre partie a démarré pendant la photo : ne rien envoyer au mauvais groupe
         encoded = json.dumps(payload, sort_keys=True)
         if encoded == self._last_payload:
             return
@@ -209,8 +241,16 @@ class GameSession:
         # (async_to_sync créerait une autre boucle et le réveil serait perdu).
         layer = get_channel_layer()
         asyncio.run_coroutine_threadsafe(
-            layer.group_send(GROUP, {"type": "game.state", "payload": payload}), loop
+            layer.group_send(GROUP_PREFIX + game_id, {"type": "game.state", "game_id": game_id, "payload": payload}), loop
         )
+
+    def _close_group(self, group: str) -> None:
+        """Demande aux sockets d'une partie remplacée de se fermer (code 4403)."""
+        loop = self.loop
+        if loop is None or loop.is_closed():
+            return
+        layer = get_channel_layer()
+        asyncio.run_coroutine_threadsafe(layer.group_send(group, {"type": "game.closed"}), loop)
 
     def _record_ai_call(self, gen, model: str, usage: dict | None) -> None:
         """Cumule le modèle et les jetons d'un appel LLM réussi, puis pousse l'état aux clients."""

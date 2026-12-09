@@ -1,3 +1,4 @@
+import asyncio
 import time
 
 from channels.testing import WebsocketCommunicator
@@ -139,6 +140,99 @@ class WebSocketTests(SimpleTestCase):
         self.assertGreater(answered, 0)
         self.assertIn(payload["winner"], ("loups", "villageois"))
         await comm.disconnect()
+
+    async def test_old_tab_is_closed_and_never_sees_the_next_game(self):
+        """SEC-01 : l'onglet d'Alice, resté ouvert, ne reçoit pas la partie de Bob."""
+        from asgiref.sync import sync_to_async
+
+        alice, bob = Client(), Client()
+        await sync_to_async(alice.post)("/nouvelle-partie/", WOLF_ALICE)
+        ws_alice = self._communicator(alice)
+        connected, _ = await ws_alice.connect()
+        self.assertTrue(connected)
+        await ws_alice.receive_json_from()
+
+        await sync_to_async(alice.post)("/abandonner/")
+        await sync_to_async(bob.post)("/nouvelle-partie/", {"pseudo": "Bob", "role": "loup"})
+        self.assertEqual(session.engine.state.players["human"].pseudo, "Bob")
+
+        # L'onglet d'Alice ne reçoit plus que d'éventuels états de sa propre partie,
+        # puis la fermeture 4403.
+        closed = False
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            out = await ws_alice.receive_output(timeout=5)
+            if out["type"] == "websocket.close":
+                closed = True
+                self.assertEqual(out.get("code"), 4403)
+                break
+            self.assertNotIn('"Bob"', out.get("text", ""))
+        self.assertTrue(closed, "l'onglet de l'ancienne partie aurait dû être fermé")
+        await ws_alice.disconnect()
+
+    async def test_old_tab_cannot_answer_for_the_next_player(self):
+        """SEC-01 : une action envoyée par un onglet d'une partie remplacée est refusée."""
+        from asgiref.sync import sync_to_async
+
+        from game.consumers import GameConsumer
+
+        alice, bob = Client(), Client()
+        await sync_to_async(alice.post)("/nouvelle-partie/", WOLF_ALICE)
+        ws_alice = self._communicator(alice)
+        await ws_alice.connect()
+        await ws_alice.receive_json_from()
+        old_game_id = session.game_id
+
+        await sync_to_async(alice.post)("/abandonner/")
+        await sync_to_async(bob.post)("/nouvelle-partie/", {"pseudo": "Bob", "role": "loup"})
+        self.assertNotEqual(session.game_id, old_game_id)
+
+        # Consumer suivant l'ancienne partie, appelé directement : même si le message
+        # de fermeture n'était pas encore arrivé, l'action ne doit jamais être jouée.
+        consumer = GameConsumer()
+        consumer.scope = {"session": {"player_key": alice.session["player_key"]}}
+        consumer.game_id = old_game_id
+        closed = []
+
+        async def fake_close(code=None, reason=None):
+            closed.append(code)
+
+        consumer.close = fake_close
+        deadline = time.monotonic() + 5
+        while session.human.pending is None and time.monotonic() < deadline:
+            await asyncio.sleep(0.02)
+        pending = session.human.pending
+        self.assertIsNotNone(pending)
+        await consumer.receive_json({
+            "type": "answer", "request_id": pending["id"], "message": "écrit par Alice",
+            "target": pending["targets"][0]["id"],
+        })
+        self.assertEqual(closed, [4403])
+        self.assertFalse([e for e in session.engine.state.wolf_room_log if e["author"] == "human"])
+        await ws_alice.disconnect()
+
+    async def test_owner_restarting_closes_the_tab_of_their_previous_game(self):
+        """SEC-01 : relancer une partie ferme aussi les onglets de sa propre ancienne partie."""
+        from asgiref.sync import sync_to_async
+
+        client = Client()
+        await sync_to_async(client.post)("/nouvelle-partie/", WOLF_ALICE)
+        old_tab = self._communicator(client)
+        await old_tab.connect()
+        await old_tab.receive_json_from()
+        await sync_to_async(client.post)("/nouvelle-partie/", WOLF_ALICE)
+
+        new_tab = self._communicator(client)
+        connected, _ = await new_tab.connect()
+        self.assertTrue(connected)
+        while True:
+            out = await old_tab.receive_output(timeout=5)
+            if out["type"] == "websocket.close":
+                self.assertEqual(out.get("code"), 4403)
+                break
+        await old_tab.disconnect()
+        self.assertEqual(session.clients, 1)  # l'ancien onglet ne compte pas pour la nouvelle partie
+        await new_tab.disconnect()
 
 
 class HomeWarningTests(SimpleTestCase):

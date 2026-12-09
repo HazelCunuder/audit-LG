@@ -379,3 +379,29 @@ class LoggingTests(SimpleTestCase):
             session.start("owner", "Alice")
             self.assertTrue(wait_until(lambda: not session.running, timeout=5))
         self.assertTrue(any("aucun client connecté" in line for line in logs.output))
+
+
+@override_settings(FAKE_AI=True, FAKE_AI_DELAY_S=0, PHASE_PAUSE_S=0, HUMAN_TIMEOUT_S=30, DEBATE_DURATION_S=1.5,
+                   IDLE_ABANDON_S=60, MAX_HUMAN_TIMEOUTS=0)
+class DebateDurationTests(SimpleTestCase):
+    """FON-04 : un humain qui ne répond pas ne prolonge pas le débat (délai humain 30 s, débat 1,5 s)."""
+
+    def setUp(self):
+        session.abandon()
+        session.reset()
+
+    def tearDown(self):
+        session.abandon()
+
+    def test_debate_ends_on_time_even_if_the_human_does_not_answer(self):
+        for _ in range(10):  # l'humain doit être vivant au débat (il peut être dévoré la 1re nuit)
+            session.start("owner", "Alice", Role.VILLAGEOIS)
+            self.assertTrue(wait_until(lambda: session.engine.state.phase == Phase.JOUR_DEBAT, timeout=5))
+            if session.engine.state.players["human"].alive:
+                break
+            session.abandon()
+        else:
+            self.skipTest("humain dévoré à chaque tirage")
+        start = time.monotonic()
+        self.assertTrue(wait_until(lambda: session.engine.state.phase != Phase.JOUR_DEBAT, timeout=10))
+        self.assertLess(time.monotonic() - start, 3)  # avant correction : 30 s (délai humain complet)

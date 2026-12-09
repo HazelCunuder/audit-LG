@@ -247,6 +247,7 @@ class GameSession:
             provider = RouterProvider(
                 self.engine, ai, self.human, stop,
                 on_thinking=lambda name: self._set_thinking(gen, name),
+                debate_time_left=lambda: self._debate_time_left(gen),
             )
             self.running = True
             threading.Thread(target=self._run, args=(gen, self.engine, provider, stop), daemon=True, name="game-loop").start()
@@ -260,6 +261,13 @@ class GameSession:
             self._max_timer.daemon = True
             self._max_timer.start()
         return True
+
+    def _debate_time_left(self, gen) -> float | None:
+        """Secondes restantes du débat de la partie `gen`, ou None hors débat."""
+        deadline = self.debate_deadline
+        if gen is not self._gen or deadline is None:
+            return None
+        return deadline - time.time()
 
     def _set_thinking(self, gen, name) -> None:
         if gen is self._gen:

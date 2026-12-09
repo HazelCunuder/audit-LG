@@ -273,6 +273,8 @@ class WebSocketTests(SimpleTestCase):
         deadline = time.monotonic() + 30
         while time.monotonic() < deadline:
             msg = await comm.receive_json_from(timeout=15)
+            if msg["type"] == "error":
+                continue  # réponse arrivée après la fin du tour (le débat ne déborde plus, FON-04)
             payload = msg["payload"]
             if payload["phase"] == "terminee":
                 break

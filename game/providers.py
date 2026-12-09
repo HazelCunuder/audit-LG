@@ -19,6 +19,8 @@ from engine.models import Phase
 logger = logging.getLogger(__name__)
 
 MAX_MESSAGE_LEN = 500
+# En dessous, un tour de parole ne laisserait pas le temps d'écrire (FON-04).
+MIN_HUMAN_TURN_S = 1.0
 NIGHT_PHASES = {Phase.NUIT_LOUPS.value, Phase.NUIT_SORCIERE.value}
 
 
@@ -39,22 +41,27 @@ class HumanProvider:
         self._cancelled = False
 
     # --- côté moteur (thread de jeu) -------------------------------------
-    def ask(self, key: tuple, pending: dict) -> dict | None:
-        """Publie une demande et attend la réponse. None si délai dépassé."""
+    def ask(self, key: tuple, pending: dict, timeout_s: float | None = None) -> dict | None:
+        """Publie une demande et attend la réponse. None si délai dépassé.
+
+        `timeout_s` peut raccourcir le délai normal (fin du débat, FON-04). Un tour
+        raccourci qui expire ne compte pas comme inactivité du joueur (SEC-02)."""
+        timeout = self.timeout_s if timeout_s is None else max(0.0, min(timeout_s, self.timeout_s))
+        shortened = timeout < self.timeout_s
         with self._cond:
             if self._cancelled or key in self._expired:
                 return None
             pending = {
                 **pending,
                 "id": uuid.uuid4().hex,
-                "deadline": time.time() + self.timeout_s,
+                "deadline": time.time() + timeout,
             }
             self._pending = pending
             self._response, self._answered = None, False
         self._on_change()
 
         with self._cond:
-            self._cond.wait_for(lambda: self._answered or self._cancelled, timeout=self.timeout_s)
+            self._cond.wait_for(lambda: self._answered or self._cancelled, timeout=timeout)
             answered = self._answered
             response = self._response if answered else None
             inactive = False
@@ -64,8 +71,9 @@ class HumanProvider:
                 # Une fois le délai dépassé, on ne rattend pas pour la même clé
                 # (évite 2 x 75 s lors de la relance du vote, qui réutilise la clé).
                 self._expired.add(key)
-                self.consecutive_timeouts += 1
-                inactive = 0 < self.max_consecutive_timeouts <= self.consecutive_timeouts
+                if not shortened:
+                    self.consecutive_timeouts += 1
+                    inactive = 0 < self.max_consecutive_timeouts <= self.consecutive_timeouts
             self._pending = None
         self._on_change()
         if inactive:
@@ -187,12 +195,15 @@ class FakeAIProvider:
 class RouterProvider:
     """Aiguille les appels du moteur : joueur humain -> HumanProvider, sinon IA."""
 
-    def __init__(self, engine, ai_provider, human: HumanProvider, stop: threading.Event, on_thinking=None):
+    def __init__(self, engine, ai_provider, human: HumanProvider, stop: threading.Event, on_thinking=None,
+                 debate_time_left=None):
         self.engine = engine
         self.ai = ai_provider
         self.human = human
         self.stop = stop
         self.on_thinking = on_thinking or (lambda name: None)
+        # Secondes restantes du débat en cours (None si inconnu) : borne le tour humain (FON-04).
+        self.debate_time_left = debate_time_left or (lambda: None)
         self._turn = 0
 
     def get_action(self, player_id: str, context: dict) -> dict | None:
@@ -223,6 +234,13 @@ class RouterProvider:
             # du vote (même clé) est sautée, pour ne pas attendre deux fois de suite.
             self._turn += 1
             key += (self._turn,)
+        if context["phase"] == Phase.JOUR_DEBAT.value:
+            # FON-04 : un tour humain ne prolonge pas le débat au-delà de sa durée annoncée.
+            time_left = self.debate_time_left()
+            if time_left is not None:
+                if time_left < MIN_HUMAN_TURN_S:
+                    return None  # trop tard pour un tour utile : le joueur passe
+                return self.human.ask(key, pending, timeout_s=time_left)
         return self.human.ask(key, pending)
 
 

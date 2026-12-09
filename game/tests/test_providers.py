@@ -376,3 +376,55 @@ class AIDownAlertTests(SimpleTestCase):
         self.assertTrue(any(line.startswith("WARNING") and "de nouveau joignable" in line for line in logs.output))
         self.assertNotIn("secret", "\n".join(logs.output))
         self.assertNotIn("joueur", "\n".join(logs.output))
+
+
+class DebateTimeLimitTests(SimpleTestCase):
+    """FON-04 : un tour humain ne prolonge pas le débat au-delà de sa durée annoncée."""
+
+    class _Human:
+        def __init__(self):
+            self.calls = []
+
+        def ask(self, key, pending, timeout_s=None):
+            self.calls.append(timeout_s)
+            return None
+
+    def _router(self, time_left):
+        engine = GameEngine(rng=random.Random(1))
+        engine.start("Umberto", Role.VILLAGEOIS)
+        human = self._Human()
+        router = RouterProvider(engine, _StubAI(), human, threading.Event(), debate_time_left=lambda: time_left)
+        return router, human
+
+    DEBATE = {"phase": "jour_debat", "alive_players": [], "legal_action_types": []}
+
+    def test_debate_turn_is_capped_to_the_remaining_time(self):
+        router, human = self._router(12.5)
+        router.get_action("human", dict(self.DEBATE))
+        self.assertEqual(human.calls, [12.5])
+
+    def test_no_turn_when_the_debate_is_almost_over(self):
+        router, human = self._router(0.4)
+        self.assertIsNone(router.get_action("human", dict(self.DEBATE)))
+        self.assertEqual(human.calls, [])
+
+    def test_vote_is_not_capped(self):
+        router, human = self._router(0.4)
+        router.get_action("human", {"phase": "jour_vote", "alive_players": [], "legal_action_types": ["day_vote"]})
+        self.assertEqual(human.calls, [None])
+
+    def test_shortened_timeout_is_applied_and_shown_to_the_player(self):
+        human = HumanProvider(30)
+        seen = []
+        human._on_change = lambda: seen.append(human.pending)
+        start = time.monotonic()
+        human.ask(("k",), dict(VOTE), timeout_s=0.2)
+        self.assertLess(time.monotonic() - start, 2)
+        self.assertLess(seen[0]["deadline"] - time.time(), 1)  # compte à rebours affiché = temps restant
+
+    def test_timeout_cut_by_the_end_of_the_debate_is_not_inactivity(self):
+        calls = []
+        human = HumanProvider(30, max_consecutive_timeouts=1, on_inactive=lambda: calls.append(1))
+        human.ask(("k", 1), dict(VOTE), timeout_s=0.01)
+        self.assertEqual(human.consecutive_timeouts, 0)
+        self.assertEqual(calls, [])

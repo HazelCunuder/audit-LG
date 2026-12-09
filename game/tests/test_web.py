@@ -288,3 +288,11 @@ class ResponsiveLayoutTests(SimpleTestCase):
         # QUAL-08 : entre 1024 et 1280 px, la page passe en deux colonnes et
         # 4 boutons par ligne ne tiennent plus dans le panneau.
         self.assertContains(Client().get("/"), "sm:grid-cols-4 lg:grid-cols-2 xl:grid-cols-4")
+
+    def test_player_list_uses_one_column_on_small_phones(self):
+        # QUAL-12 : à 390 px, deux colonnes tronquaient « Pseudo (toi) ».
+        from django.template.loader import render_to_string
+        from django.test import RequestFactory
+
+        play = render_to_string("game/play.html", request=RequestFactory().get("/jouer/"))
+        self.assertIn('id="players" class="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-1"', play)

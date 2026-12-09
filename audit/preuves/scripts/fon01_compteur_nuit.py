@@ -55,8 +55,16 @@ for seed in range(50):
     if witch_calls[2]:
         print(f"Graine {seed} : sorcière = {witch.pseudo} (IA)")
         for night in (1, 2):
-            print(f"   nuit {night} : le compteur affiché au loup humain avance de {witch_calls[night]} "
-                  f"pendant « Nuit — la sorcière »")
+            print(f"   nuit {night} : {witch_calls[night]} appel(s) IA pendant « Nuit — la sorcière »")
         print(f"   état réel : soin utilisé={witch.witch_heal_used}, poison utilisé={witch.witch_poison_used}")
-        verdict(True, "le loup humain déduit l'existence et l'usage des potions de la sorcière IA")
+        # Ce qui compte n'est pas le nombre d'appels effectués (la sorcière IA joue
+        # forcément), mais ce que le compteur AFFICHE au joueur pendant sa phase.
+        # Le compteur peut avancer le jour (appels publics) ; la nuit, il doit rester figé.
+        night_phases = (Phase.NUIT_LOUPS.value, Phase.NUIT_SORCIERE.value)
+        shown = {night: [s for n, ph, s in seen if n == night and ph in night_phases] for night in (1, 2)}
+        for night in (1, 2):
+            print(f"   nuit {night} : valeurs affichées au loup humain pendant la nuit : {shown[night]}")
+        moves = any(len(set(values)) > 1 for values in shown.values())
+        verdict(bool(moves), "le compteur affiché au loup humain bouge pendant la phase de la sorcière "
+                             "(il révèle l'existence et l'usage de ses potions)")
         break

@@ -41,9 +41,12 @@ python manage.py tailwind build
 python manage.py migrate     # crée la base (SQLite local par défaut)
 ```
 
-Deux fichiers de dépendances :
-- `requirements.txt` : ce qu'il faut pour faire tourner l'app (c'est ce que Render installe en production) ;
-- `requirements-dev.txt` : reprend `requirements.txt` (`-r`) et ajoute les outils de développement (`pytest`). À utiliser en local.
+Trois fichiers de dépendances :
+- `requirements.txt` : les dépendances directes de l'app, avec des bornes de versions ;
+- `requirements.lock` : les versions exactes de toutes les dépendances, avec leurs empreintes. C'est ce que Render installe (`pip install --require-hashes -r requirements.lock`). Après toute modification de `requirements.txt`, le régénérer avec la commande écrite en tête du fichier ; la CI vérifie qu'il est à jour ;
+- `requirements-dev.txt` : reprend `requirements.txt` (`-r`) et ajoute les outils de développement (`pytest`, `ruff`, `pip-audit`). À utiliser en local.
+
+Dependabot (`.github/dependabot.yml`) propose chaque semaine les mises à jour disponibles.
 
 ## Lancer en local
 

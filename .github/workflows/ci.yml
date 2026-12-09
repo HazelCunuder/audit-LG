@@ -27,7 +27,7 @@ jobs:
             requirements.txt
             requirements-dev.txt
       - name: Installer les dépendances
-        run: pip install -r requirements-dev.txt
+        run: pip install --require-hashes -r requirements.lock && pip install -r requirements-dev.txt
       - name: Linter (ruff)
         run: ruff check .
       - name: Migrations à jour
@@ -43,10 +43,17 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: pip-audit
+      - name: pip-audit (versions déployées)
         run: |
           pip install pip-audit
-          pip-audit -r requirements.txt
+          pip-audit --require-hashes -r requirements.lock
+      - name: Fichier de versions à jour
+        run: |
+          pip install uv
+          uv pip compile requirements.txt --python-version 3.12 --generate-hashes --quiet -o /tmp/requirements.lock \
+            --custom-compile-command "uv pip compile requirements.txt --python-version 3.12 --generate-hashes -o requirements.lock"
+          diff <(grep -E '^[a-z]' requirements.lock) <(grep -E '^[a-z]' /tmp/requirements.lock) \
+            || { echo "requirements.lock n'est pas à jour : relancer la commande en tête du fichier."; exit 1; }
 
   secrets:
     name: Détection de secrets

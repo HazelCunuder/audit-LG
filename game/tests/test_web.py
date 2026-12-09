@@ -329,9 +329,12 @@ class HealthCheckTests(SimpleTestCase):
         self.assertTrue(response.json()["partie_en_cours"])
 
     def test_unhealthy_when_the_game_thread_is_dead(self):
+        from types import SimpleNamespace
         from unittest import mock
 
-        with mock.patch.object(session, "running", True), \
+        # Session factice : modifier la vraie était instable, car le thread d'une partie
+        # d'un test précédent pouvait remettre `running` à False en se terminant.
+        with mock.patch("game.views.session", SimpleNamespace(running=True)), \
                 mock.patch("game.views.threading.enumerate", return_value=[]):
             response = Client().get("/healthz/")
         self.assertEqual(response.status_code, 503)

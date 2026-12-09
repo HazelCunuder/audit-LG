@@ -46,6 +46,9 @@ services:
         sync: false   # à renseigner dans le dashboard Render
       - key: GROQ_MODELS
         value: qwen/qwen3.8-27b,openai/gpt-oss-120b,openai/gpt-oss-20b
+      # Jetons maximum par partie (COUT-01) : au-delà, les IA passent leur tour.
+      - key: AI_TOKEN_BUDGET
+        value: "150000"
 
 # PostgreSQL : suivi des coûts en jetons par manche (app monitoring).
 # Attention : la base gratuite de Render expire 30 jours après sa création.

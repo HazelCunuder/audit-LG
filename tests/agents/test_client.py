@@ -284,3 +284,78 @@ def test_shipped_configuration_does_not_use_the_random_router():
         model_lines = [l for l in (root / name).read_text().splitlines() if ":free" in l and not l.lstrip().startswith("#")]
         assert model_lines, name
         assert not any("openrouter/free" in l for l in model_lines), name
+
+
+# --- COUT-01 : budget de jetons par partie --------------------------------------
+
+from agents.client import (  # noqa: E402
+    DEFAULT_TOKEN_BUDGET,
+    BudgetedClient,
+    LLMProviderError,
+    TokenBudget,
+    TokenBudgetExceeded,
+)
+
+
+class CountingClient:
+    def __init__(self):
+        self.calls = 0
+
+    def complete(self, system_prompt, user_content):
+        self.calls += 1
+        return '{"message": null, "action": null}'
+
+
+def test_token_budget_counts_total_tokens():
+    budget = TokenBudget(limit=100)
+    budget.record({"prompt_tokens": 30, "completion_tokens": 10, "total_tokens": 40})
+    budget.record({"total_tokens": 25})
+    assert budget.used == 65
+    assert not budget.exhausted
+
+
+def test_token_budget_falls_back_to_prompt_plus_completion():
+    budget = TokenBudget(limit=100)
+    budget.record({"prompt_tokens": 30, "completion_tokens": 12})
+    assert budget.used == 42
+
+
+@pytest.mark.parametrize("usage", [None, "x", {"total_tokens": -5}, {"total_tokens": True}, {"total_tokens": 1.5}, {}])
+def test_token_budget_ignores_malformed_usage(usage):
+    budget = TokenBudget(limit=100)
+    budget.record(usage)
+    assert budget.used == 0
+
+
+def test_token_budget_is_exhausted_at_the_limit():
+    budget = TokenBudget(limit=50)
+    budget.record({"total_tokens": 50})
+    assert budget.exhausted
+
+
+def test_budgeted_client_forwards_calls_while_budget_remains():
+    inner = CountingClient()
+    client = BudgetedClient(inner, TokenBudget(limit=100))
+    client.complete("s", "u")
+    assert inner.calls == 1
+
+
+def test_budgeted_client_refuses_without_calling_the_provider_once_exhausted():
+    inner = CountingClient()
+    budget = TokenBudget(limit=10)
+    budget.record({"total_tokens": 10})
+    client = BudgetedClient(inner, budget)
+    with pytest.raises(TokenBudgetExceeded):
+        client.complete("s", "u")
+    assert inner.calls == 0
+
+
+def test_budget_exhaustion_is_not_reported_as_a_provider_outage():
+    # Sinon AIHealth compterait un échec et afficherait « IA injoignables ».
+    assert not issubclass(TokenBudgetExceeded, LLMProviderError)
+
+
+def test_default_budget_leaves_room_for_a_normal_game():
+    # Mesure du 9 déc. 2026 (cout_mesure_partie.py, 40 parties) : au plus ≈ 57 000
+    # jetons d'entrée et 36 appels par partie avec le débat plafonné.
+    assert DEFAULT_TOKEN_BUDGET >= 2 * 57_000

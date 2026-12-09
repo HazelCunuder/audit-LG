@@ -14,7 +14,11 @@ import time
 import uuid
 
 from agents.moderation import is_blocked
+import logging
+
 from engine.models import Phase
+
+logger = logging.getLogger(__name__)
 
 MAX_MESSAGE_LEN = 500
 BLOCKED_MESSAGE_ERROR = "Ce message ne respecte pas les règles d'usage du jeu : reformule-le sans propos haineux."
@@ -173,12 +177,14 @@ class FakeAIProvider:
 class RouterProvider:
     """Aiguille les appels du moteur : joueur humain -> HumanProvider, sinon IA."""
 
-    def __init__(self, engine, ai_provider, human: HumanProvider, stop: threading.Event, on_thinking=None):
+    def __init__(self, engine, ai_provider, human: HumanProvider, stop: threading.Event, on_thinking=None,
+                 health: AIHealth | None = None):
         self.engine = engine
         self.ai = ai_provider
         self.human = human
         self.stop = stop
         self.on_thinking = on_thinking or (lambda name: None)
+        self.health = health
         self._turn = 0
 
     def get_action(self, player_id: str, context: dict) -> dict | None:
@@ -200,6 +206,9 @@ class RouterProvider:
             finally:
                 if show_name:
                     self.on_thinking(None)
+                health = self.health
+                if health is not None and health.budget_exhausted and health.budget_exhausted_at is None:
+                    health.budget_exhausted_at = (context["cycle"], context["phase"])
 
         pending = describe_request(state, player, context)
         key = (state.cycle, context["phase"], tuple(context.get("legal_action_types") or []))
@@ -246,9 +255,12 @@ def describe_request(state, player, context: dict) -> dict:
             "kind": "vote", "allow_message": False,
             "prompt": "Le village doit voter. Qui éliminer ?", "targets": others,
         }
+    reply = state.debate_max_rounds and state.debate_round > state.debate_max_rounds
     return {
         "kind": "debate", "allow_message": True,
-        "prompt": "C'est ton tour de parler au village.", "targets": [],
+        "prompt": ("Droit de réponse : dernier mot avant le vote." if reply
+                   else "C'est ton tour de parler au village."),
+        "targets": [],
     }
 
 
@@ -266,6 +278,13 @@ class AIHealth:
 
     def __init__(self):
         self.consecutive_failures = 0
+        # Budget de jetons de la partie épuisé (COUT-01). Ce n'est pas une panne :
+        # le joueur en est informé par un message dédié, pas par « IA injoignables ».
+        # Le budget ne se recharge pas : l'indicateur reste vrai jusqu'à la fin.
+        self.budget_exhausted = False
+        # (cycle, phase) du premier tour d'IA refusé, noté par RouterProvider : permet
+        # d'attendre le jour avant de l'afficher si c'est arrivé la nuit.
+        self.budget_exhausted_at: tuple[int, str] | None = None
 
     @property
     def down(self) -> bool:
@@ -281,10 +300,16 @@ class MonitoredClient:
         self._health = health
 
     def complete(self, system_prompt: str, user_content: str) -> str:
-        from agents.client import LLMProviderError
+        from agents.client import LLMProviderError, TokenBudgetExceeded
 
         try:
             text = self._client.complete(system_prompt, user_content)
+        except TokenBudgetExceeded as exc:
+            if not self._health.budget_exhausted:
+                # Signal pour l'exploitant : une partie qui atteint le budget est anormale.
+                logger.warning("Budget de jetons de la partie épuisé, les IA passent leur tour : %s", exc)
+            self._health.budget_exhausted = True
+            raise
         except LLMProviderError:
             self._health.consecutive_failures += 1
             raise
@@ -293,7 +318,7 @@ class MonitoredClient:
 
 
 def build_ai_provider(state, fake: bool, fake_delay_s: float = 0.4, health: AIHealth | None = None,
-                      on_usage=None, on_call=None):
+                      on_usage=None, on_call=None, token_budget: int | None = None):
     """IA réelle (Groq, avec repli OpenRouter) ou scriptée, selon la configuration.
 
     `on_usage` (optionnel) reçoit l'usage en jetons de chaque appel LLM réussi ;
@@ -302,18 +327,34 @@ def build_ai_provider(state, fake: bool, fake_delay_s: float = 0.4, health: AIHe
         return FakeAIProvider(delay_s=fake_delay_s)
     import os
 
-    from agents.client import FallbackClient, GroqClient, OpenRouterClient
+    from agents.client import (
+        DEFAULT_TOKEN_BUDGET,
+        BudgetedClient,
+        FallbackClient,
+        GroqClient,
+        OpenRouterClient,
+        TokenBudget,
+    )
     from agents.provider import AIActionProvider
+
+    # Budget de jetons propre à cette partie (COUT-01) : au-delà, les IA passent
+    # leur tour sans appeler le fournisseur (réglage AI_TOKEN_BUDGET, settings.py).
+    budget = TokenBudget(DEFAULT_TOKEN_BUDGET if token_budget is None else token_budget)
+
+    def record_usage(usage) -> None:
+        budget.record(usage)
+        if on_usage is not None:
+            on_usage(usage)
 
     # Groq d'abord (gratuit, modèles choisis), OpenRouter en secours une fois
     # toute la liste GROQ_MODELS à quota. Sans clé Groq, OpenRouter seul.
-    client = OpenRouterClient(on_usage=on_usage, on_call=on_call)
+    client = OpenRouterClient(on_usage=record_usage, on_call=on_call)
     if os.environ.get("GROQ_API_KEY"):
-        client = FallbackClient([GroqClient(on_usage=on_usage, on_call=on_call), client])
+        client = FallbackClient([GroqClient(on_usage=record_usage, on_call=on_call), client])
 
     ia = {pid: p for pid, p in state.players.items() if not p.is_human}
     provider = AIActionProvider(
-        MonitoredClient(client, health or AIHealth()),
+        MonitoredClient(BudgetedClient(client, budget), health or AIHealth()),
         {pid: p.pseudo for pid, p in ia.items()},
         {pid: p.role for pid, p in ia.items()},
         {pid: p.personality for pid, p in ia.items()},

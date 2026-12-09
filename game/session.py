@@ -93,11 +93,13 @@ class GameSession:
             cost_tracker = None if settings.FAKE_AI else RoundCostTracker(lambda: engine.state.cycle)
             ai = build_ai_provider(state, fake=settings.FAKE_AI, fake_delay_s=settings.FAKE_AI_DELAY_S,
                                   health=self.ai_health,
+                                  token_budget=settings.AI_TOKEN_BUDGET,
                                   on_usage=cost_tracker.record if cost_tracker else None,
                                   on_call=lambda model, usage: self._record_ai_call(gen, model, usage))
             provider = RouterProvider(
                 self.engine, ai, self.human, stop,
                 on_thinking=lambda name: self._set_thinking(gen, name),
+                health=self.ai_health,
             )
             self.running = True
             threading.Thread(target=self._run, args=(gen, self.engine, provider, stop), daemon=True, name="game-loop").start()
@@ -237,6 +239,26 @@ class GameSession:
         with self._stats_lock:
             return dict(self.ai_stats)
 
+    def _public_budget_exhausted(self, state) -> bool:
+        """Budget de jetons épuisé, tel que le joueur peut le voir (COUT-01).
+
+        La nuit, seules la sorcière et les loups IA sont appelés : afficher
+        l'épuisement au moment exact où il survient révélerait qu'une IA a joué
+        cette nuit (même fuite que le compteur d'appels, FON-01). S'il survient
+        la nuit, il n'est donc montré qu'au lever du jour ; ensuite, il reste
+        affiché jusqu'à la fin de la partie.
+        """
+        health = self.ai_health
+        if not health.budget_exhausted:
+            return False
+        night = (Phase.NUIT_LOUPS.value, Phase.NUIT_SORCIERE.value)
+        is_night_now = state.phase.value in night
+        if health.budget_exhausted_at is None:
+            return not is_night_now
+        cycle, phase = health.budget_exhausted_at
+        same_night = phase in night and cycle == state.cycle and is_night_now
+        return not same_night
+
     def snapshot(self) -> dict:
         if not self.active:
             return {"active": False}
@@ -288,6 +310,9 @@ class GameSession:
             "wolf_mates": [p.pseudo for p in state.wolves() if p.id != me.id] if wolf_visible else None,
             "thinking": self.thinking,
             "ai_down": self.ai_health.down,
+            "ai_budget_exhausted": self._public_budget_exhausted(state),
+            "debate_round": state.debate_round if state.phase == Phase.JOUR_DEBAT else 0,
+            "debate_max_rounds": state.debate_max_rounds,
             "ai_stats": self._public_ai_stats(),
             "pending": pending,
             "debate_deadline": self.debate_deadline if state.phase == Phase.JOUR_DEBAT else None,

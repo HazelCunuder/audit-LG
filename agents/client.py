@@ -1,4 +1,5 @@
 import os
+import threading
 import time
 
 import requests
@@ -232,3 +233,63 @@ class FallbackClient:
             except LLMProviderError as exc:
                 error = exc
         raise error
+
+
+# Budget de jetons d'une partie (COUT-01). Une partie normale consomme moins de
+# 60 000 jetons d'entrée (mesuré avec audit/preuves/scripts/cout_mesure_partie.py,
+# débat plafonné) et moins de 30 000 jetons de sortie : le budget par défaut ne
+# gêne pas le jeu, il arrête seulement une dérive (boucle, modèle bavard).
+DEFAULT_TOKEN_BUDGET = 150_000
+
+
+class TokenBudgetExceeded(Exception):
+    """Le budget de jetons de la partie est épuisé : aucun appel n'est envoyé.
+
+    Volontairement distincte de LLMProviderError : ce n'est pas une panne du
+    fournisseur, l'indicateur « IA injoignables » ne doit donc pas s'allumer.
+    """
+
+
+class TokenBudget:
+    """Compte les jetons consommés par une partie, tous fournisseurs confondus."""
+
+    def __init__(self, limit: int = DEFAULT_TOKEN_BUDGET):
+        self.limit = limit
+        self.used = 0
+        self._lock = threading.Lock()
+
+    def record(self, usage) -> None:
+        """Ajoute l'`usage` renvoyé par l'API (format OpenAI) au compteur."""
+        if not isinstance(usage, dict):
+            return
+
+        def count(key: str) -> int:
+            value = usage.get(key)
+            return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else 0
+
+        total = count("total_tokens") or count("prompt_tokens") + count("completion_tokens")
+        with self._lock:
+            self.used += total
+
+    @property
+    def exhausted(self) -> bool:
+        return self.used >= self.limit
+
+
+class BudgetedClient:
+    """Enveloppe un client `complete()` : refuse tout appel une fois le budget épuisé.
+
+    Le moteur traite alors l'agent comme s'il ne répondait pas : il passe son
+    tour au débat et reçoit un vote d'office. La partie continue sans coût.
+    """
+
+    def __init__(self, client, budget: TokenBudget):
+        self._client = client
+        self.budget = budget
+
+    def complete(self, system_prompt: str, user_content: str) -> str:
+        if self.budget.exhausted:
+            raise TokenBudgetExceeded(
+                f"budget de {self.budget.limit} jetons atteint ({self.budget.used} consommés)"
+            )
+        return self._client.complete(system_prompt, user_content)

@@ -61,6 +61,11 @@ class GameState:
     # Actions de nuit secrètes, par joueur : {"cycle", "type", "target"}.
     # Seul leur auteur les retrouve dans son contexte (FON-08).
     night_actions: dict[str, list[dict]] = field(default_factory=dict)
+    # Débat en cours (COUT-01) : numéro du tour de parole (0 hors débat) et nombre
+    # de tours prévus ; un numéro supérieur au maximum désigne le droit de réponse
+    # de l'humain. Sert à l'affichage (« tour 1/2 ») et à la consigne du joueur.
+    debate_round: int = 0
+    debate_max_rounds: int = 0
 
     def record_night_action(self, player_id: str, action_type: str, target: str) -> None:
         self.night_actions.setdefault(player_id, []).append(

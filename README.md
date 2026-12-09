@@ -71,7 +71,8 @@ Puis ouvrir <http://127.0.0.1:8000>.
 | `IDLE_ABANDON_S` | Délai (30 s par défaut) sans fenêtre de jeu ouverte avant d'abandonner la partie |
 | `FAKE_AI` | `1` pour une IA scriptée locale |
 | `HUMAN_TIMEOUT_S` | Délai laissé à l'humain pour agir |
-| `DEBATE_DURATION_S` | Durée du débat de jour |
+| `DEBATE_DURATION_S` | Durée maximale du débat de jour (il s'arrête avant, après 2 tours de parole par joueur) |
+| `AI_TOKEN_BUDGET` | Jetons maximum par partie (150 000 par défaut) ; au-delà, les IA passent leur tour et le joueur est prévenu |
 
 ## Suivi des coûts (admin)
 

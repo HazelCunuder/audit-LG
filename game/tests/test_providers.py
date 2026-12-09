@@ -260,7 +260,7 @@ class BuildAIProviderTests(SimpleTestCase):
         old = os.environ.pop("GROQ_API_KEY", None)
         try:
             provider = build_ai_provider(self._state(), fake=False)
-            self.assertIsInstance(provider._client._client, OpenRouterClient)
+            self.assertIsInstance(provider._client._client._client, OpenRouterClient)
         finally:
             if old is not None:
                 os.environ["GROQ_API_KEY"] = old
@@ -271,14 +271,137 @@ class BuildAIProviderTests(SimpleTestCase):
         os.environ["GROQ_API_KEY"] = "k"
         try:
             provider = build_ai_provider(self._state(), fake=False)
-            self.assertIsInstance(provider._client._client, FallbackClient)
-            self.assertIsInstance(provider._client._client.clients[0], GroqClient)
-            self.assertIsInstance(provider._client._client.clients[1], OpenRouterClient)
+            chain = provider._client._client._client  # Monitored → Budgeted → Fallback
+            self.assertIsInstance(chain, FallbackClient)
+            self.assertIsInstance(chain.clients[0], GroqClient)
+            self.assertIsInstance(chain.clients[1], OpenRouterClient)
         finally:
             if old is None:
                 os.environ.pop("GROQ_API_KEY", None)
             else:
                 os.environ["GROQ_API_KEY"] = old
+
+
+class TokenBudgetWiringTests(SimpleTestCase):
+    """COUT-01 : chaque partie a son budget de jetons ; une fois épuisé, les IA
+    passent leur tour sans appel réseau, sans allumer « IA injoignables », et
+    l'exploitant en est averti une fois dans les journaux."""
+
+    def _state(self):
+        engine = GameEngine(rng=random.Random(1))
+        engine.start("Umberto")
+        return engine.state
+
+    def _exhausted_provider(self, state, health):
+        provider = build_ai_provider(state, fake=False, health=health, token_budget=100)
+        budgeted = provider._client._client
+
+        class MustNotBeCalled:
+            def complete(self, system_prompt, user_content):
+                raise AssertionError("aucun appel ne doit partir une fois le budget épuisé")
+
+        budgeted._client = MustNotBeCalled()
+        budgeted.budget.record({"total_tokens": 100})
+        return provider
+
+    def test_budget_is_given_by_the_caller(self):
+        from agents.client import BudgetedClient
+        provider = build_ai_provider(self._state(), fake=False, token_budget=1234)
+        self.assertIsInstance(provider._client._client, BudgetedClient)
+        self.assertEqual(provider._client._client.budget.limit, 1234)
+
+    def test_default_budget_when_none_is_given(self):
+        from agents.client import DEFAULT_TOKEN_BUDGET
+        provider = build_ai_provider(self._state(), fake=False)
+        self.assertEqual(provider._client._client.budget.limit, DEFAULT_TOKEN_BUDGET)
+
+    def test_each_game_gets_its_own_budget(self):
+        first = build_ai_provider(self._state(), fake=False)._client._client.budget
+        second = build_ai_provider(self._state(), fake=False)._client._client.budget
+        self.assertIsNot(first, second)
+
+    def test_exhausted_budget_makes_ai_pass_without_calling_the_provider_nor_alerting(self):
+        from engine.context import build_context
+        from game.providers import AIHealth
+        health = AIHealth()
+        state = self._state()
+        provider = self._exhausted_provider(state, health)
+        ai_id = next(pid for pid, p in state.players.items() if not p.is_human)
+        for _ in range(3):
+            self.assertIsNone(provider.get_action(ai_id, build_context(state, state.get(ai_id), [])))
+        self.assertFalse(health.down)
+        self.assertTrue(health.budget_exhausted)
+        self.assertEqual(health.consecutive_failures, 0)
+
+    def test_monitored_client_flags_and_logs_budget_exhaustion_once(self):
+        from agents.client import BudgetedClient, TokenBudget, TokenBudgetExceeded
+        from game.providers import AIHealth, MonitoredClient
+
+        class Ok:
+            def complete(self, system_prompt, user_content):
+                return "{}"
+
+        health = AIHealth()
+        budget = TokenBudget(limit=10)
+        client = MonitoredClient(BudgetedClient(Ok(), budget), health)
+        client.complete("s", "u")
+        self.assertFalse(health.budget_exhausted)
+        budget.record({"total_tokens": 10})
+        with self.assertLogs("game.providers", level="WARNING") as logs:
+            for _ in range(3):
+                with self.assertRaises(TokenBudgetExceeded):
+                    client.complete("s", "u")
+        self.assertEqual(len(logs.records), 1)
+        self.assertIn("10 jetons", logs.output[0])
+        self.assertTrue(health.budget_exhausted)
+        self.assertFalse(health.down)
+
+    def test_usage_reported_by_the_api_feeds_both_the_budget_and_the_cost_tracker(self):
+        seen = []
+        provider = build_ai_provider(self._state(), fake=False, on_usage=seen.append)
+        budgeted = provider._client._client
+        openrouter = budgeted._client if not hasattr(budgeted._client, "clients") else budgeted._client.clients[-1]
+        openrouter.on_usage({"prompt_tokens": 30, "completion_tokens": 12, "total_tokens": 42})
+        self.assertEqual(budgeted.budget.used, 42)
+        self.assertEqual(seen, [{"prompt_tokens": 30, "completion_tokens": 12, "total_tokens": 42}])
+
+    def test_router_records_when_the_budget_ran_out(self):
+        from engine.context import build_context
+        from engine.models import Phase
+        from game.providers import AIHealth
+        engine = GameEngine(rng=random.Random(1))
+        engine.start("Umberto")
+        state = engine.state
+        health = AIHealth()
+        ai = self._exhausted_provider(state, health)
+        router = RouterProvider(engine, ai, HumanProvider(1), threading.Event(), health=health)
+        witch_like = next(pid for pid, p in state.players.items() if not p.is_human)
+        state.phase, state.cycle = Phase.NUIT_SORCIERE, 2
+        router.get_action(witch_like, build_context(state, state.get(witch_like), []))
+        self.assertEqual(health.budget_exhausted_at, (2, "nuit_sorciere"))
+        state.phase, state.cycle = Phase.JOUR_DEBAT, 2
+        router.get_action(witch_like, build_context(state, state.get(witch_like), []))
+        self.assertEqual(health.budget_exhausted_at, (2, "nuit_sorciere"))  # premier refus seulement
+
+
+class DebateReplyPromptTests(SimpleTestCase):
+    """COUT-01 : le dernier tour de l'humain est présenté comme un droit de réponse."""
+
+    def _prompt(self, debate_round, max_rounds):
+        from engine.context import build_context
+        from engine.models import Phase
+        from game.providers import describe_request
+        engine = GameEngine(rng=random.Random(1))
+        state = engine.start("Umberto")
+        state.phase, state.debate_round, state.debate_max_rounds = Phase.JOUR_DEBAT, debate_round, max_rounds
+        human = state.get("human")
+        return describe_request(state, human, build_context(state, human, []))["prompt"]
+
+    def test_regular_turn(self):
+        self.assertEqual(self._prompt(1, 2), "C'est ton tour de parler au village.")
+
+    def test_right_of_reply(self):
+        self.assertEqual(self._prompt(3, 2), "Droit de réponse : dernier mot avant le vote.")
 
 
 class AIHealthWithFallbackTests(SimpleTestCase):

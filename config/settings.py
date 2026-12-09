@@ -3,10 +3,12 @@
 La base de données ne sert qu'au suivi des coûts en jetons (app `monitoring`).
 """
 
+import logging
 import os
 from pathlib import Path
 
 import dj_database_url
+from agents.client import DEFAULT_TOKEN_BUDGET
 from dotenv import load_dotenv
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -93,10 +95,31 @@ STORAGES = {
     "staticfiles": {"BACKEND": "whitenoise.storage.CompressedStaticFilesStorage"},
 }
 
+def env_int(name: str, default: int, minimum: int = 0) -> int:
+    """Entier lu dans l'environnement, avec repli sur `default` si la valeur est absente,
+    invalide ou inférieure à `minimum` (avertissement au démarrage plutôt qu'un plantage)."""
+    raw = os.environ.get(name, "").strip()
+    if not raw:
+        return default
+    try:
+        value = int(raw)
+    except ValueError:
+        value = None
+    if value is None or value < minimum:
+        logging.getLogger("config").warning(
+            "%s=%r invalide (entier >= %d attendu) : valeur par défaut %d utilisée.", name, raw, minimum, default
+        )
+        return default
+    return value
+
+
 # --- Partie ---
 # Délai accordé à l'humain pour agir (spec : 60 à 90 s, avec décompte visible).
 HUMAN_TIMEOUT_S = int(os.environ.get("HUMAN_TIMEOUT_S", "75"))
 DEBATE_DURATION_S = int(os.environ.get("DEBATE_DURATION_S", "180"))
+# Budget de jetons d'une partie (COUT-01) : au-delà, les IA passent leur tour et le
+# joueur en est informé. Une partie normale en consomme moins de 90 000. 0 = IA muettes.
+AI_TOKEN_BUDGET = env_int("AI_TOKEN_BUDGET", DEFAULT_TOKEN_BUDGET)
 # Sans client WebSocket connecté depuis ce délai, la partie est abandonnée (économise les jetons IA).
 IDLE_ABANDON_S = float(os.environ.get("IDLE_ABANDON_S", "30"))
 PHASE_PAUSE_S = float(os.environ.get("PHASE_PAUSE_S", "2.5"))

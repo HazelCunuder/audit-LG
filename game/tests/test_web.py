@@ -176,6 +176,48 @@ class PrivacyPageTests(SimpleTestCase):
         self.assertNotIn("4 novembre 2026", body)
 
 
+LEGAL = dict(
+    PRIVACY_CONTACT_EMAIL="contact@example.org",
+    LEGAL_PUBLISHER="Studio Test",
+    LEGAL_PUBLISHER_ADDRESS="1 rue de l'Exemple, 75000 Paris",
+    LEGAL_PUBLICATION_DIRECTOR="Camille Exemple",
+)
+
+
+class LegalNoticeTests(SimpleTestCase):
+    """RGPD-02 : mentions légales (LCEN, art. 1-1) et contact obligatoires."""
+
+    @override_settings(**LEGAL)
+    def test_legal_notice_names_publisher_director_and_host(self):
+        resp = Client().get("/mentions-legales/")
+        self.assertEqual(resp.status_code, 200)
+        for text in ("Studio Test", "1 rue de l&#x27;Exemple", "Camille Exemple",
+                     "mailto:contact@example.org", "Render Services, Inc."):
+            self.assertContains(resp, text)
+
+    def test_every_page_links_to_the_legal_notice(self):
+        from django.template.loader import render_to_string
+        from django.test import RequestFactory
+
+        for url in ("/", "/confidentialite/"):
+            self.assertContains(Client().get(url), "/mentions-legales/", msg_prefix=url)
+        play = render_to_string("game/play.html", request=RequestFactory().get("/jouer/"))
+        self.assertIn("/mentions-legales/", play)
+
+    def test_privacy_page_names_the_publisher_as_controller(self):
+        with override_settings(LEGAL_PUBLISHER="Studio Test"):
+            self.assertContains(Client().get("/confidentialite/"), "Studio Test")
+
+    def test_deploy_check_requires_contact_and_legal_settings(self):
+        from game.checks import legal_settings_check
+
+        with override_settings(PRIVACY_CONTACT_EMAIL="", LEGAL_PUBLISHER_ADDRESS="", LEGAL_PUBLICATION_DIRECTOR=""):
+            ids = [e.id for e in legal_settings_check(None)]
+        self.assertEqual(ids, ["game.E001"] * 3)
+        with override_settings(**LEGAL):
+            self.assertEqual(legal_settings_check(None), [])
+
+
 class SelfHostedFontsTests(SimpleTestCase):
     def test_pages_do_not_call_google_fonts(self):
         for url in ("/", "/confidentialite/"):

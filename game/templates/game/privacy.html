@@ -21,7 +21,7 @@
 
   <section class="panel mb-4 p-5">
     <h2 class="mb-2 font-display text-xl text-ember">1. Qui est responsable ?</h2>
-    <p class="text-parchment/90">Cette application est un projet pédagogique de démonstration. Les responsables du traitement sont les membres de l'équipe du projet qui l'exploitent.
+    <p class="text-parchment/90">Le responsable du traitement est l'éditeur du site, <strong>{{ publisher }}</strong> (coordonnées complètes dans les <a class="text-ember underline" href="{% url 'legal' %}">mentions légales</a>).
     {% if contact_email %}Pour toute question ou pour exercer tes droits : <a class="text-ember underline" href="mailto:{{ contact_email }}">{{ contact_email }}</a>.{% else %}Pour toute question ou pour exercer tes droits, contacte les responsables du projet par le canal par lequel tu as reçu le lien de l'application.{% endif %}</p>
   </section>
 
@@ -89,6 +89,8 @@
   </section>
 
   <p class="mb-6 text-center text-xs text-parchment/60">Cette page est une information de transparence sur le fonctionnement de l'application ; elle ne constitue pas un avis juridique.</p>
+
+  <p class="mb-6 text-center text-sm"><a class="text-ember underline" href="{% url 'legal' %}">Mentions légales</a></p>
 
   <p class="text-center"><a href="{% url 'home' %}" class="btn btn-primary inline-block">← Retour à l'accueil</a></p>
 </main>

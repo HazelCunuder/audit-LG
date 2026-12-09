@@ -21,9 +21,24 @@ def _owner(request) -> str | None:
     return request.session.get("player_key")
 
 
+def _legal_context() -> dict:
+    """Identité de l'éditeur et contact, partagés par les pages légales."""
+    return {
+        "contact_email": settings.PRIVACY_CONTACT_EMAIL,
+        "publisher": settings.LEGAL_PUBLISHER,
+        "publisher_address": settings.LEGAL_PUBLISHER_ADDRESS,
+        "publication_director": settings.LEGAL_PUBLICATION_DIRECTOR,
+    }
+
+
 def privacy(request):
     """Page d'information RGPD / AI Act (statique, accessible sans partie)."""
-    return render(request, "game/privacy.html", {"contact_email": settings.PRIVACY_CONTACT_EMAIL})
+    return render(request, "game/privacy.html", _legal_context())
+
+
+def legal_notice(request):
+    """Mentions légales (LCEN, art. 1-1), accessibles sans partie."""
+    return render(request, "game/legal.html", _legal_context())
 
 
 def home(request):

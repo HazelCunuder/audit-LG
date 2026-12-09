@@ -346,3 +346,33 @@ class MalformedAnswerTests(SimpleTestCase):
         response, error = build_response(dict(VOTE), {"target": "ia_1"})
         self.assertIsNone(error)
         self.assertEqual(response["action"], {"type": "day_vote", "target": "ia_1"})
+
+
+class AIDownAlertTests(SimpleTestCase):
+    """QUAL-01 : une seule alerte quand l'IA devient injoignable, sans contenu de prompt."""
+
+    def test_error_logged_once_when_ai_goes_down_then_recovery_logged(self):
+        from agents.client import LLMProviderError
+        from game.providers import AIHealth, MonitoredClient
+
+        class Flaky:
+            fail = True
+
+            def complete(self, system_prompt, user_content):
+                if self.fail:
+                    raise LLMProviderError("tous les modèles ont échoué")
+                return "{}"
+
+        inner, health = Flaky(), AIHealth()
+        client = MonitoredClient(inner, health)
+        with self.assertLogs("game.providers", "WARNING") as logs:
+            for _ in range(4):
+                with self.assertRaises(LLMProviderError):
+                    client.complete("prompt système secret", "message du joueur")
+            inner.fail = False
+            client.complete("prompt système secret", "message du joueur")
+        errors = [line for line in logs.output if line.startswith("ERROR")]
+        self.assertEqual(len(errors), 1)  # une alerte au passage à « injoignable », pas à chaque échec
+        self.assertTrue(any(line.startswith("WARNING") and "de nouveau joignable" in line for line in logs.output))
+        self.assertNotIn("secret", "\n".join(logs.output))
+        self.assertNotIn("joueur", "\n".join(logs.output))

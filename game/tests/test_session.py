@@ -328,3 +328,54 @@ class RetentionTests(SimpleTestCase):
         session.abandon()
         session._record_ai_call(gen, "tardif", {"total_tokens": 5})
         self.assertEqual(session.ai_stats["calls"], 0)
+
+
+@override_settings(FAKE_AI=True, FAKE_AI_DELAY_S=0, PHASE_PAUSE_S=0, HUMAN_TIMEOUT_S=5, DEBATE_DURATION_S=5,
+                   IDLE_ABANDON_S=30)
+class LoggingTests(SimpleTestCase):
+    """QUAL-01 : erreurs et abandons sont journalisés, sans données personnelles."""
+
+    def setUp(self):
+        session.abandon()
+        session.reset()
+
+    def tearDown(self):
+        session.abandon()
+
+    def test_crash_of_the_game_loop_is_logged_and_shown_to_the_player(self):
+        from unittest import mock
+
+        from engine.engine import GameEngine
+        from game.session import INTERRUPTED_TEXT
+
+        with mock.patch.object(GameEngine, "run_night_cycle", side_effect=RuntimeError("bug simulé")), \
+                self.assertLogs("game.session", "ERROR") as logs:
+            session.start("owner", "Camille Durand")
+            game_id = session.game_id
+            self.assertTrue(wait_until(lambda: not session.running, timeout=5))
+        self.assertTrue(session.interrupted)
+        snap = session.snapshot()
+        self.assertTrue(snap["interrupted"])
+        self.assertEqual(snap["main_log"][-1]["text"], INTERRUPTED_TEXT)
+        output = "\n".join(logs.output)
+        self.assertIn(game_id, output)
+        self.assertIn("RuntimeError: bug simulé", output)  # trace complète pour le diagnostic
+        self.assertNotIn("Camille", output)
+
+    def test_normal_game_is_not_marked_interrupted(self):
+        session.start("owner", "Alice")
+        self.assertFalse(session.snapshot()["interrupted"])
+
+    def test_abandon_is_logged_with_its_reason_and_no_personal_data(self):
+        session.start("owner", "Camille Durand")
+        game_id = session.game_id
+        with self.assertLogs("game.session", "INFO") as logs:
+            session.abandon()
+        self.assertEqual(logs.output, [f"INFO:game.session:Partie {game_id} abandonnée : abandon par le joueur"])
+
+    @override_settings(IDLE_ABANDON_S=0.1)
+    def test_automatic_abandon_reason_is_logged(self):
+        with self.assertLogs("game.session", "INFO") as logs:
+            session.start("owner", "Alice")
+            self.assertTrue(wait_until(lambda: not session.running, timeout=5))
+        self.assertTrue(any("aucun client connecté" in line for line in logs.output))

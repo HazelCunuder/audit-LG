@@ -8,12 +8,15 @@
 
 from __future__ import annotations
 
+import logging
 import random
 import threading
 import time
 import uuid
 
 from engine.models import Phase
+
+logger = logging.getLogger(__name__)
 
 MAX_MESSAGE_LEN = 500
 NIGHT_PHASES = {Phase.NUIT_LOUPS.value, Phase.NUIT_SORCIERE.value}
@@ -296,9 +299,16 @@ class MonitoredClient:
 
         try:
             text = self._client.complete(system_prompt, user_content)
-        except LLMProviderError:
+        except LLMProviderError as exc:
+            was_down = self._health.down
             self._health.consecutive_failures += 1
+            if self._health.down and not was_down:
+                # QUAL-01 : alerte côté serveur (type d'erreur seulement, jamais le prompt).
+                logger.error("IA injoignable : %d échecs consécutifs de tous les fournisseurs (%s)",
+                             self._health.consecutive_failures, type(exc).__name__)
             raise
+        if self._health.down:
+            logger.warning("IA de nouveau joignable")
         self._health.consecutive_failures = 0
         return text
 

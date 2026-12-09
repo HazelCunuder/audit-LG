@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import json
+import logging
 import random
 import threading
 import time
@@ -23,6 +24,11 @@ from engine.engine import GameEngine
 from engine.models import Camp, Phase, Role
 from monitoring.cost import RoundCostTracker
 from game.providers import AIHealth, HumanProvider, RouterProvider, build_ai_provider
+
+# QUAL-01 : journal des événements de partie. Jamais de pseudo ni de contenu de
+# message : une partie n'y est désignée que par son identifiant aléatoire.
+logger = logging.getLogger(__name__)
+INTERRUPTED_TEXT = "⚠️ La partie a été interrompue par une erreur du serveur. Tu peux en lancer une nouvelle."
 
 # Préfixe du groupe de diffusion : chaque partie a son propre groupe
 # (`game-<identifiant>`), pour qu'un onglet resté ouvert sur une ancienne partie
@@ -144,6 +150,8 @@ class GameSession:
         # Vrai une fois la partie effacée (RGPD-04) : `engine` n'est plus qu'une copie
         # anonymisée, sans valeur de jeu (aucune partie active, aucun propriétaire).
         self.purged = False
+        # Vrai si la boucle de jeu s'est arrêtée sur une erreur (QUAL-01).
+        self.interrupted = False
         self.owner: str | None = None  # clé de session Django du joueur
         self.human: HumanProvider | None = None
         self.thinking: str | None = None
@@ -228,7 +236,7 @@ class GameSession:
             self.human = HumanProvider(
                 settings.HUMAN_TIMEOUT_S, on_change=self.publish,
                 max_consecutive_timeouts=max_human_timeouts(),
-                on_inactive=lambda: self._abandon_if_current(gen),
+                on_inactive=lambda: self._abandon_if_current(gen, "joueur inactif"),
             )
             engine = self.engine
             cost_tracker = None if settings.FAKE_AI else RoundCostTracker(lambda: engine.state.cycle)
@@ -247,7 +255,8 @@ class GameSession:
             # la partie est abandonnée après le même délai de grâce qu'une déconnexion.
             self._arm_idle_timer()
             # Et quoi qu'il arrive, elle ne dure pas indéfiniment.
-            self._max_timer = threading.Timer(max_game_duration_s(), self._abandon_if_current, args=(gen,))
+            self._max_timer = threading.Timer(max_game_duration_s(), self._abandon_if_current,
+                                              args=(gen, "durée maximale atteinte"))
             self._max_timer.daemon = True
             self._max_timer.start()
         return True
@@ -260,9 +269,11 @@ class GameSession:
         """Arrête la partie tout de suite et efface ses données (RGPD-04). Le thread de jeu
         peut finir son appel IA en cours, mais son résultat est ignoré. Nouvelle partie permise."""
         with self._lock:
-            self._abandon_locked()
+            self._abandon_locked("abandon par le joueur")
 
-    def _abandon_locked(self) -> None:
+    def _abandon_locked(self, reason: str) -> None:
+        if self.running:
+            logger.info("Partie %s abandonnée : %s", self.game_id, reason)
         self._cancel_idle_timer()
         self._cancel_max_timer()
         self._stop.set()
@@ -340,17 +351,17 @@ class GameSession:
             self._max_timer.cancel()
             self._max_timer = None
 
-    def _abandon_if_current(self, gen) -> None:
+    def _abandon_if_current(self, gen, reason: str) -> None:
         """Abandonne la partie si c'est toujours celle identifiée par `gen`
         (durée maximale atteinte, joueur inactif)."""
         with self._lock:
             if gen is self._gen and self.running:
-                self._abandon_locked()
+                self._abandon_locked(reason)
 
     def _abandon_if_idle(self, gen) -> None:
         with self._lock:
             if gen is self._gen and not self.clients:
-                self._abandon_locked()
+                self._abandon_locked("aucun client connecté")
 
     # --- boucle de jeu (thread moteur) --------------------------------------
     @staticmethod
@@ -385,6 +396,15 @@ class GameSession:
                     engine.state.cycle += 1
                     say("🌙 La nuit tombe, le village s'endort…")
                     self._pause(stop)
+        except Exception:
+            # QUAL-01 : sans ce bloc, le thread mourait en silence et l'interface restait figée.
+            logger.exception("Partie %s interrompue par une erreur de la boucle de jeu", self.game_id)
+            if gen is self._gen:
+                self.interrupted = True
+                try:
+                    say(INTERRUPTED_TEXT)
+                except Exception:
+                    logger.exception("Impossible d'annoncer l'interruption de la partie %s", self.game_id)
         finally:
             with self._lock:
                 current = gen is self._gen
@@ -397,6 +417,8 @@ class GameSession:
                     self._purge_timer = threading.Timer(game_retention_s(), self._purge_if_current, args=(gen,))
                     self._purge_timer.daemon = True
                     self._purge_timer.start()
+                    if not self.interrupted and engine.state.phase == Phase.TERMINEE:
+                        logger.info("Partie %s terminée", self.game_id)
             if current:
                 self.publish()
 
@@ -519,6 +541,7 @@ class GameSession:
             "pending": pending,
             "debate_deadline": self.debate_deadline if state.phase == Phase.JOUR_DEBAT else None,
             "running": self.running,
+            "interrupted": self.interrupted,
             "human_timeout": settings.HUMAN_TIMEOUT_S,
         }
 

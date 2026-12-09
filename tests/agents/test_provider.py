@@ -296,3 +296,23 @@ def test_no_night_action_line_without_actions():
     provider = AIActionProvider(client, {"ia_1": "Fatima"}, {"ia_1": Role.VILLAGEOIS}, {"ia_1": "stratege"})
     provider.get_action("ia_1", _day_context("villageois"))
     assert "actions secrètes" not in client.calls[0]["user_content"]
+
+
+# --- QUAL-13 : consignes en français -------------------------------------------
+
+def test_allowed_actions_are_described_in_french_not_as_a_python_list():
+    client = FakeClient(['{"message": null, "action": null}'])
+    provider = AIActionProvider(client, {"ia_1": "Fatima"}, {"ia_1": Role.VILLAGEOIS}, {"ia_1": "stratege"})
+    provider.get_action("ia_1", {**_day_context("villageois", "jour_vote"), "legal_action_types": ["day_vote"]})
+    content = client.calls[0]["user_content"]
+    assert '"day_vote" (voter pour éliminer un joueur)' in content
+    assert "['day_vote']" not in content
+
+
+def test_no_allowed_action_says_action_must_be_null():
+    client = FakeClient(['{"message": null, "action": null}'])
+    provider = AIActionProvider(client, {"ia_1": "Fatima"}, {"ia_1": Role.VILLAGEOIS}, {"ia_1": "stratege"})
+    provider.get_action("ia_1", {**_day_context("villageois"), "legal_action_types": []})
+    content = client.calls[0]["user_content"]
+    assert 'Aucune action à jouer ce tour-ci : "action" doit valoir null.' in content
+    assert "[]" not in content

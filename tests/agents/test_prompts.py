@@ -100,3 +100,13 @@ def test_impulsive_reflexes_are_triggered_by_the_situation():
     assert "dès que le débat traîne" in PERSONALITY_FRAGMENTS["impatient"]
     assert "tu veux voter tout de suite" not in PERSONALITY_FRAGMENTS["impatient"]
     assert "Seulement quand on te soupçonne" in PERSONALITY_FRAGMENTS["mauvais_joueur"]
+
+
+def test_wolf_role_does_not_assume_the_ally_is_alive():
+    """QUAL-13 : « tu retrouves ton allié » était affirmé même allié mort."""
+    from agents.prompts import ROLE_FRAGMENTS
+    from engine.models import Role
+
+    wolf = ROLE_FRAGMENTS[Role.LOUP]
+    assert "tant que ton allié loup est en vie" in wolf
+    assert "Si ton allié est mort, tu choisis seul la victime." in wolf

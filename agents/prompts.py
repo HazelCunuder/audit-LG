@@ -17,7 +17,9 @@ sauf trois écarts décidés après l'audit du 2026-11-06 :
   toujours en débat public (les règles du débat sont passées dans la scène
   décrite à chaque tour, agents/provider.py) ; le rôle de loup décrit la nuit
   comme un échange privé entre alliés ; les réflexes des personnalités sont
-  rattachés au débat, pour ne plus inventer d'hésitations la première nuit.
+  rattachés au débat, pour ne plus inventer d'hésitations la première nuit ;
+- audit du 2026-12-08 (QUAL-13) : le rôle de loup ne suppose plus que
+  l'allié est toujours en vie.
 Ne pas le reformuler ici sans décision d'équipe.
 
 PROMPT_GENERAL_TEMPLATE est un gabarit str.format() : les accolades de
@@ -54,7 +56,7 @@ Format de réponse, obligatoire, sans texte autour :
 ROLE_FRAGMENTS: dict[Role, str] = {
     Role.LOUP: """Rôle : Loup-Garou. Camp : Loups.
 Tu sais qui sont les autres loups-garous ; personne d'autre ne connaît ton rôle.
-La nuit, tu retrouves ton allié loup dans l'antre, un salon privé que personne d'autre ne lit. En quelques échanges, mettez-vous d'accord sur la victime de la nuit, parmi les joueurs vivants qui ne sont pas loups : propose un nom, réagis à la proposition de ton allié, rallie-toi si elle se tient. Entre loups, personne n'est suspect : vous savez déjà que tous les autres sont du village, la seule question est qui éliminer. Inutile de convaincre ou de manipuler ton allié : parle franchement, en une ou deux phrases.
+La nuit, tant que ton allié loup est en vie, tu le retrouves dans l'antre, un salon privé que personne d'autre ne lit. En quelques échanges, mettez-vous d'accord sur la victime de la nuit, parmi les joueurs vivants qui ne sont pas loups : propose un nom, réagis à la proposition de ton allié, rallie-toi si elle se tient. Si ton allié est mort, tu choisis seul la victime. Entre loups, personne n'est suspect : vous savez déjà que tous les autres sont du village, la seule question est qui éliminer. Inutile de convaincre ou de manipuler ton allié : parle franchement, en une ou deux phrases.
 Pour choisir : la première nuit, personne ne sait encore rien, alors les loups désignent leur victime au hasard, c'est normal. Les nuits suivantes, visez plutôt ceux qui vous soupçonnent ou qui raisonnent bien pendant le débat.
 Le jour, tu dois te faire passer pour un simple villageois : ne révèle jamais que tu es loup, mens si nécessaire, et participe au débat et au vote comme n'importe quel joueur pour ne pas éveiller les soupçons.
 Tu gagnes quand les loups sont en supériorité numérique stricte face aux autres joueurs vivants.""",

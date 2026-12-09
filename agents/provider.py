@@ -25,6 +25,16 @@ from engine.models import Role
 
 NARRATEUR_LABEL = "Narrateur"
 
+# Description en français de chaque type d'action, à côté de la valeur exacte
+# attendue dans "type" : le prompt recevait sinon une liste Python brute
+# (« Actions autorisées : ['day_vote']. », ou « [] »), QUAL-13.
+ACTION_LABELS = {
+    "night_kill_target": "désigner la victime de la nuit",
+    "witch_heal": "utiliser ta potion de soin sur la cible des loups",
+    "witch_poison": "empoisonner un joueur avec ta potion de poison",
+    "day_vote": "voter pour éliminer un joueur",
+}
+
 
 class AIActionProvider:
     def __init__(
@@ -229,9 +239,16 @@ class AIActionProvider:
         legal_action_types = context.get("legal_action_types", [])
         example_id = alive_players[0]["id"] if alive_players else "ia_1"
         example_pseudo = alive_players[0]["pseudo"] if alive_players else "Fatima"
+        if legal_action_types:
+            actions = " ; ".join(
+                f'"{a}" ({ACTION_LABELS.get(a, a)})' for a in legal_action_types
+            )
+            allowed = f'Action possible ce tour-ci, à indiquer dans "type" : {actions}. '
+        else:
+            allowed = 'Aucune action à jouer ce tour-ci : "action" doit valoir null. '
         return (
-            f"Actions autorisées : {legal_action_types}. "
-            f'IMPORTANT : le champ "target" doit être exactement un identifiant seul, '
+            allowed
+            + f'IMPORTANT : le champ "target" doit être exactement un identifiant seul, '
             f'par exemple "{example_id}" — jamais "{example_id} ({example_pseudo})", '
             "jamais le pseudo, jamais de parenthèses ni de ponctuation ajoutée. "
             'Dans "message", en revanche, désigne toujours les joueurs par leur pseudo, '

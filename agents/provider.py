@@ -18,6 +18,7 @@ import html
 import re
 
 from agents.client import OpenRouterClient, OpenRouterError
+from agents.moderation import is_blocked
 from agents.prompts import assemble_system_prompt
 from agents.schema import ResponseParseError, parse_response
 from engine.models import Role
@@ -246,6 +247,10 @@ class AIActionProvider:
         message = response.get("message")
         if not message:
             return response
+        if is_blocked(message):
+            # SEC-07 : un modèle gratuit ne doit pas afficher de propos haineux au
+            # joueur. Le message est retiré, l'action éventuelle est conservée.
+            return {**response, "message": None}
         for player in context.get("alive_players", []):
             message = re.sub(rf"\b{re.escape(player['id'])}\b", player["pseudo"], message)
         return {**response, "message": message}

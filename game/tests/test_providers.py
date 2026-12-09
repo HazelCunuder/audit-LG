@@ -13,6 +13,13 @@ VOTE = {"kind": "vote", "allow_message": False, "targets": [{"id": "ia_1", "pseu
 
 
 class BuildResponseTests(SimpleTestCase):
+    def test_hateful_message_is_refused_before_reaching_the_ais(self):
+        """SEC-07 : le formulaire est réaffiché avec une erreur."""
+        pending = {"kind": "debate", "allow_message": True, "targets": []}
+        resp, err = build_response(pending, {"message": "sale arabe"})
+        self.assertIsNone(resp)
+        self.assertIn("règles d'usage", err)
+
     def test_vote_ok(self):
         resp, err = build_response(VOTE, {"target": "ia_1"})
         self.assertIsNone(err)

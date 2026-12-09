@@ -262,3 +262,12 @@ def test_first_night_reminder_disappears_once_the_village_has_spoken():
     provider = AIActionProvider(client, {"ia_1": "Baptiste"}, {"ia_1": Role.LOUP}, {"ia_1": "paranoiaque"})
     provider.get_action("ia_1", _first_night_context([{"author": "ia_2", "text": "Bonjour"}]))
     assert "jamais réuni" not in client.calls[0]["user_content"]
+
+
+def test_get_action_hides_hateful_ai_messages_but_keeps_the_action():
+    """SEC-07 : un modèle ne doit pas afficher de propos haineux au joueur."""
+    client = FakeClient(['{"message": "sale arabe", "action": {"type": "day_vote", "target": "ia_2"}}'])
+    provider = AIActionProvider(client, {"ia_1": "Ines"}, {"ia_1": Role.VILLAGEOIS}, {"ia_1": "stratege"})
+    result = provider.get_action("ia_1", _day_context("villageois", phase="jour_vote"))
+    assert result["message"] is None
+    assert result["action"] == {"type": "day_vote", "target": "ia_2"}

@@ -4,6 +4,7 @@ from django.conf import settings
 from django.shortcuts import redirect, render
 from django.views.decorators.http import require_POST
 
+from agents.moderation import is_blocked
 from agents.provider import NARRATEUR_LABEL
 from engine.models import Role
 from engine.roster import PRENOMS
@@ -59,6 +60,8 @@ def new_game(request):
         return redirect("/?erreur=pseudo")
     if pseudo.casefold() in RESERVED_PSEUDOS:
         return redirect("/?erreur=pseudo-reserve")
+    if is_blocked(pseudo):
+        return redirect("/?erreur=pseudo-refuse")
     human_role = CHOOSABLE_ROLES.get(request.POST.get("role", ""))  # absent ou « aleatoire » : tirage au sort
     key = _owner(request) or secrets.token_urlsafe(16)
     request.session["player_key"] = key

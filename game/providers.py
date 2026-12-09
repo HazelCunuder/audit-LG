@@ -13,9 +13,11 @@ import threading
 import time
 import uuid
 
+from agents.moderation import is_blocked
 from engine.models import Phase
 
 MAX_MESSAGE_LEN = 500
+BLOCKED_MESSAGE_ERROR = "Ce message ne respecte pas les règles d'usage du jeu : reformule-le sans propos haineux."
 NIGHT_PHASES = {Phase.NUIT_LOUPS.value, Phase.NUIT_SORCIERE.value}
 
 
@@ -97,6 +99,9 @@ def build_response(pending: dict, payload: dict) -> tuple[dict | None, str | Non
     """
     kind = pending["kind"]
     message = _clean_message(payload) if pending.get("allow_message") else None
+    if is_blocked(message):
+        # Refusé avant d'atteindre le salon et les fournisseurs d'IA (SEC-07).
+        return None, BLOCKED_MESSAGE_ERROR
     target = payload.get("target")
     allowed = {t["id"] for t in pending.get("targets", [])}
 

@@ -217,6 +217,15 @@ class LegalNoticeTests(SimpleTestCase):
         with override_settings(LEGAL_PUBLISHER="Studio Test"):
             self.assertContains(Client().get("/confidentialite/"), "Studio Test")
 
+    def test_usage_rules_are_published_and_accepted_before_playing(self):
+        """SEC-07 : clause d'usage dans les mentions légales, liée sous le formulaire."""
+        self.assertContains(Client().get("/mentions-legales/"), 'id="regles"')
+        self.assertContains(Client().get("/"), "/mentions-legales/#regles")
+
+    def test_hateful_pseudo_is_refused(self):
+        resp = Client().post("/nouvelle-partie/", {"pseudo": "Sale Juif"})
+        self.assertRedirects(resp, "/?erreur=pseudo-refuse", fetch_redirect_response=False)
+
     def test_deploy_check_requires_contact_and_legal_settings(self):
         from game.checks import legal_settings_check
 

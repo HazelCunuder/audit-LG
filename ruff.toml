@@ -1,0 +1,16 @@
+# Configuration du linter (QUAL-04). Lancer : `ruff check .`
+target-version = "py312"
+line-length = 140
+extend-exclude = ["audit", "docs", "staticfiles", "assets", ".django_tailwind_cli"]
+
+[lint]
+# Erreurs réelles (E4/E7/E9, Pyflakes) et pièges courants (flake8-bugbear).
+select = ["E4", "E7", "E9", "F", "B"]
+# E731 : les lambdas nommées du moteur sont un choix de lisibilité assumé.
+ignore = ["E731"]
+
+[lint.per-file-ignores]
+# Remarques connues, rattachées à un constat de l'audit et corrigées par la
+# personne qui possède le fichier : retirer la ligne une fois le constat traité.
+"engine/roster.py" = ["B905"]   # FON-06 / QUAL-15 (P3) : zip(PRENOMS, ...) sera réécrit
+"game/session.py" = ["B023"]    # QUAL-05 (P1 + P4) : capture de `deadline` dans la boucle de partie

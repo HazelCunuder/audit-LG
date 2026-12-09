@@ -10,6 +10,11 @@ OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
 MAX_RATE_LIMIT_WAIT_S = 60.0
 GROQ_URL = "https://api.groq.com/openai/v1/chat/completions"
 
+# Session HTTP partagée par tous les clients (QUAL-05) : chaque partie en créait
+# deux nouvelles, jamais fermées. Une seule session réutilise les connexions TLS
+# vers Groq et OpenRouter ; son pool de connexions (urllib3) est sûr entre threads.
+_SHARED_SESSION = requests.Session()
+
 
 class LLMProviderError(Exception):
     """Base commune : une tentative d'appel à un fournisseur de LLM a échoué
@@ -69,7 +74,7 @@ class _ChatCompletionClient:
         )
         self.api_key = api_key if api_key is not None else os.environ.get(self.API_KEY_ENV_VAR)
         self.timeout = timeout
-        self.session = session if session is not None else requests.Session()
+        self.session = session if session is not None else _SHARED_SESSION
         # Rappel optionnel recevant le dict `usage` (jetons) de chaque appel réussi.
         self.on_usage = on_usage
         # Rappel optionnel (modèle réellement utilisé, usage) de chaque appel réussi.

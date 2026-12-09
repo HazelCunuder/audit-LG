@@ -330,7 +330,7 @@ def build_ai_provider(state, fake: bool, fake_delay_s: float = 0.4, health: AIHe
     # Le pseudo de l'humain doit rester lisible dans l'historique envoyé aux IA,
     # même une fois l'humain mort (il n'a pas de prompt système, donc pas dans `ia`).
     human = next(p for p in state.players.values() if p.is_human)
-    provider._player_names["human"] = human.pseudo
+    provider.set_player_name("human", human.pseudo)
 
     from monitoring.killswitch import ai_calls_enabled
 

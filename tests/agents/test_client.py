@@ -254,3 +254,9 @@ def test_the_client_waits_only_once_per_call():
     with pytest.raises(GroqError):
         client.complete("sys", "user")
     assert waits == [2.0]
+
+
+def test_clients_share_one_http_session_by_default():
+    """QUAL-05 : chaque partie créait deux sessions HTTP jamais fermées."""
+    assert GroqClient(api_key="k").session is OpenRouterClient(api_key="k").session
+    assert GroqClient(api_key="k").session is GroqClient(api_key="k").session

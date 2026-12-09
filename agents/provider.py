@@ -15,20 +15,31 @@ de rôle.
 from __future__ import annotations
 
 import html
+import logging
 import re
 
-from agents.client import OpenRouterClient, OpenRouterError
+from typing import Protocol
+
+from agents.client import LLMProviderError
 from agents.prompts import assemble_system_prompt
 from agents.schema import ResponseParseError, parse_response
 from engine.models import Role
 
 NARRATEUR_LABEL = "Narrateur"
+logger = logging.getLogger(__name__)
+
+
+class CompletionClient(Protocol):
+    """Tout client qui sait compléter un prompt : GroqClient, OpenRouterClient,
+    FallbackClient, ou le MonitoredClient de game/providers.py qui les enveloppe."""
+
+    def complete(self, system_prompt: str, user_content: str) -> str: ...
 
 
 class AIActionProvider:
     def __init__(
         self,
-        client: OpenRouterClient,
+        client: CompletionClient,
         player_names: dict[str, str],
         player_roles: dict[str, Role],
         player_personalities: dict[str, str],
@@ -43,6 +54,11 @@ class AIActionProvider:
             )
             for player_id in player_names
         }
+
+    def set_player_name(self, player_id: str, pseudo: str) -> None:
+        """Déclare le pseudo d'un joueur sans prompt système (l'humain), pour qu'il
+        reste lisible dans l'historique envoyé aux IA, même après sa mort."""
+        self._player_names[player_id] = pseudo
 
     def _pseudo(self, player_id: str, pseudo_lookup: dict[str, str]) -> str:
         return pseudo_lookup.get(player_id, self._player_names.get(player_id, player_id))
@@ -256,12 +272,15 @@ class AIActionProvider:
             user_content = self._build_user_content(player_id, context)
             response = parse_response(self._client.complete(system_prompt, user_content))
             return self._replace_ids_in_message(response, context)
-        except (OpenRouterError, ResponseParseError):
-            # Les deux échecs attendus : l'API n'a rien rendu d'exploitable,
-            # ou le modèle n'a pas respecté le contrat JSON.
+        except (LLMProviderError, ResponseParseError):
+            # Les deux échecs attendus : aucun fournisseur (Groq ou OpenRouter)
+            # n'a rien rendu d'exploitable, ou le modèle n'a pas respecté le
+            # contrat JSON.
             return None
         except Exception:
             # Défense en profondeur : le contrat de ce point de couture avec
             # le moteur est strictement "dict ou None". Rien, pas même un
             # bug de cet adaptateur, ne doit faire planter un tour de jeu.
+            # Ici, c'est un vrai bug : on le journalise (sans le contenu du prompt).
+            logger.exception("Erreur inattendue dans AIActionProvider.get_action (joueur %s)", player_id)
             return None

@@ -51,8 +51,16 @@ class GameEngine:
 
     def check_and_set_winner(self) -> Camp | None:
         state = self.state
+        already_over = state.phase == Phase.TERMINEE
         winner = victory.check_victory(state)
         if winner is not None:
+            if not already_over and not state.alive_ids():
+                # Cas limite (FON-10) : sans annonce, une victoire du village sans
+                # aucun survivant paraissait incohérente au joueur.
+                state.main_room_log.append({
+                    "author": None,
+                    "text": "Plus personne n'est en vie… mais aucun loup ne rôde plus : le village l'emporte.",
+                })
             state.phase = Phase.TERMINEE
             state.winner = winner
         return winner
@@ -63,6 +71,17 @@ class GameEngine:
         is_time_up: Callable[[], bool] | None = None,
     ) -> tuple[str | None, list[str]]:
         state = self.state
+
+        if len(state.alive_ids()) == 2:
+            # À deux (forcément un loup et un autre joueur), chacun vote contre
+            # l'autre : le vote finit toujours à égalité. Débat et vote ne
+            # feraient que consommer des appels IA (FON-10).
+            state.main_room_log.append({
+                "author": None,
+                "text": "Plus que deux joueurs en vie : chacun voterait contre l'autre, "
+                        "le vote finirait à égalité. Pas de vote aujourd'hui.",
+            })
+            return None, []
 
         if is_time_up is None:
             deadline = time.monotonic() + self.debate_duration_s
@@ -79,8 +98,15 @@ class GameEngine:
 
         # Comme autour d'une vraie table, les votes sont publics : tout le monde
         # (IA comprises, via le salon principal) peut s'en servir les jours suivants.
+        # Un vote attribué d'office par le moteur (pas de réponse valide) est
+        # signalé : sans cette mention, un tirage au sort passait pour une
+        # décision du joueur, et les IA s'en servaient comme indice (IA-01).
         pseudo = lambda pid: state.players[pid].pseudo
-        ballots = ", ".join(f"{pseudo(voter)} → {pseudo(target)}" for voter, target in votes.items())
+        by_default = set(fallback_used)
+        ballots = ", ".join(
+            f"{pseudo(voter)} → {pseudo(target)}" + (" (vote par défaut)" if voter in by_default else "")
+            for voter, target in votes.items()
+        )
         state.main_room_log.append({"author": None, "text": f"🗳️ Votes : {ballots}."})
 
         if eliminated is not None:

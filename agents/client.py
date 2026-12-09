@@ -52,6 +52,10 @@ class _ChatCompletionClient:
     API_KEY_ENV_VAR: str
     ERROR_CLS: type[LLMProviderError] = LLMProviderError
     DEFAULT_MODELS: tuple[str, ...] = ()
+    # Modèles refusés même s'ils sont configurés (voir OpenRouterClient).
+    EXCLUDED_MODELS: frozenset[str] = frozenset()
+    # Champs ajoutés à chaque requête (préférences propres au fournisseur).
+    EXTRA_PAYLOAD: dict = {}
 
     def __init__(
         self,
@@ -63,10 +67,11 @@ class _ChatCompletionClient:
         on_call=None,
         sleep=time.sleep,
     ):
-        self.models = (
+        configured = (
             models if models is not None
             else _parse_model_list(os.environ.get(self.MODELS_ENV_VAR)) or list(self.DEFAULT_MODELS)
         )
+        self.models = [m for m in configured if m not in self.EXCLUDED_MODELS]
         self.api_key = api_key if api_key is not None else os.environ.get(self.API_KEY_ENV_VAR)
         self.timeout = timeout
         self.session = session if session is not None else requests.Session()
@@ -87,6 +92,7 @@ class _ChatCompletionClient:
                     {"role": "system", "content": system_prompt},
                     {"role": "user", "content": user_content},
                 ],
+                **self.EXTRA_PAYLOAD,
             },
             headers={"Authorization": f"Bearer {self.api_key}"},
             timeout=self.timeout,
@@ -176,15 +182,23 @@ class _ChatCompletionClient:
 
 class OpenRouterClient(_ChatCompletionClient):
     """Secours quand tous les modèles Groq sont à quota : modèles gratuits
-    (« :free ») nommés explicitement, puis le routeur « openrouter/free » en
-    dernier recours. Ce routeur tombe sur des modèles au hasard (parfois
-    chinois), mais il répondait encore quand les modèles nommés avaient
-    atteint la limite de 50 requêtes par jour du compte sans crédit."""
+    (« :free ») nommés explicitement.
+
+    RGPD-03 : le pseudo et les messages du joueur partent dans chaque requête.
+    - Les routeurs (« openrouter/free », « openrouter/auto ») choisissent un
+      modèle et un hébergeur inconnus à l'avance : on ne pourrait pas dire au
+      joueur qui reçoit ses données. Ils sont refusés même s'ils sont configurés.
+    - `data_collection: deny` demande à OpenRouter de n'utiliser que des
+      hébergeurs qui ne conservent pas et n'entraînent pas sur les requêtes.
+      Un modèle gratuit sans hébergeur compatible échoue alors, et le client
+      passe au modèle suivant."""
 
     URL = OPENROUTER_URL
     MODELS_ENV_VAR = "OPENROUTER_MODELS"
     API_KEY_ENV_VAR = "OPENROUTER_API_KEY"
     ERROR_CLS = OpenRouterError
+    EXCLUDED_MODELS = frozenset({"openrouter/free", "openrouter/auto"})
+    EXTRA_PAYLOAD = {"provider": {"data_collection": "deny"}}
 
 
 class GroqClient(_ChatCompletionClient):

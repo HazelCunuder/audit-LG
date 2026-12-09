@@ -163,6 +163,84 @@ class PrivacyPageTests(SimpleTestCase):
         self.assertContains(resp, "/confidentialite/")
         self.assertContains(resp, "en savoir plus sur la confidentialité et l'usage des données")
 
+    def test_privacy_page_matches_what_the_code_does(self):
+        """RGPD-01 : la page décrivait une application sans base de données,
+        OpenRouter en fournisseur principal et un rôle jamais transmis."""
+        body = Client().get("/confidentialite/").content.decode()
+        self.assertNotIn("pas de base de données", body)
+        self.assertIn("base de données", body)
+        # Groq est appelé en premier, OpenRouter seulement en repli (game/providers.py).
+        self.assertLess(body.index("Groq"), body.index("OpenRouter"))
+        self.assertNotIn("Ne leur sont pas transmis :</em> ton rôle", body)
+        self.assertNotIn("quitter la page", body)
+        self.assertNotIn("4 novembre 2026", body)
+
+    def test_privacy_page_names_recipients_and_transfer_safeguard(self):
+        """RGPD-03 (art. 13.1.f) : destinataires, pays et mécanisme de transfert."""
+        resp = Client().get("/confidentialite/")
+        for text in ("Groq, Inc.", "OpenRouter, Inc.", "États-Unis", "clauses contractuelles types", "2021/914"):
+            self.assertContains(resp, text)
+
+    def test_home_tells_where_messages_are_sent_before_starting(self):
+        self.assertContains(Client().get("/"), "IA situés aux États-Unis (Groq, OpenRouter)")
+
+    def test_minimum_age_is_shown_on_home_and_privacy_page(self):
+        """RGPD-05 : âge minimum affiché, configurable."""
+        with override_settings(MINIMUM_AGE=16):
+            self.assertContains(Client().get("/"), "16 ans et plus")
+            self.assertContains(Client().get("/confidentialite/"), "Âge minimum : 16 ans")
+
+
+LEGAL = dict(
+    PRIVACY_CONTACT_EMAIL="contact@example.org",
+    LEGAL_PUBLISHER="Studio Test",
+    LEGAL_PUBLISHER_ADDRESS="1 rue de l'Exemple, 75000 Paris",
+    LEGAL_PUBLICATION_DIRECTOR="Camille Exemple",
+)
+
+
+class LegalNoticeTests(SimpleTestCase):
+    """RGPD-02 : mentions légales (LCEN, art. 1-1) et contact obligatoires."""
+
+    @override_settings(**LEGAL)
+    def test_legal_notice_names_publisher_director_and_host(self):
+        resp = Client().get("/mentions-legales/")
+        self.assertEqual(resp.status_code, 200)
+        for text in ("Studio Test", "1 rue de l&#x27;Exemple", "Camille Exemple",
+                     "mailto:contact@example.org", "Render Services, Inc."):
+            self.assertContains(resp, text)
+
+    def test_every_page_links_to_the_legal_notice(self):
+        from django.template.loader import render_to_string
+        from django.test import RequestFactory
+
+        for url in ("/", "/confidentialite/"):
+            self.assertContains(Client().get(url), "/mentions-legales/", msg_prefix=url)
+        play = render_to_string("game/play.html", request=RequestFactory().get("/jouer/"))
+        self.assertIn("/mentions-legales/", play)
+
+    def test_privacy_page_names_the_publisher_as_controller(self):
+        with override_settings(LEGAL_PUBLISHER="Studio Test"):
+            self.assertContains(Client().get("/confidentialite/"), "Studio Test")
+
+    def test_usage_rules_are_published_and_accepted_before_playing(self):
+        """SEC-07 : clause d'usage dans les mentions légales, liée sous le formulaire."""
+        self.assertContains(Client().get("/mentions-legales/"), 'id="regles"')
+        self.assertContains(Client().get("/"), "/mentions-legales/#regles")
+
+    def test_hateful_pseudo_is_refused(self):
+        resp = Client().post("/nouvelle-partie/", {"pseudo": "Sale Juif"})
+        self.assertRedirects(resp, "/?erreur=pseudo-refuse", fetch_redirect_response=False)
+
+    def test_deploy_check_requires_contact_and_legal_settings(self):
+        from game.checks import legal_settings_check
+
+        with override_settings(PRIVACY_CONTACT_EMAIL="", LEGAL_PUBLISHER_ADDRESS="", LEGAL_PUBLICATION_DIRECTOR=""):
+            ids = [e.id for e in legal_settings_check(None)]
+        self.assertEqual(ids, ["game.E001"] * 3)
+        with override_settings(**LEGAL):
+            self.assertEqual(legal_settings_check(None), [])
+
 
 class SelfHostedFontsTests(SimpleTestCase):
     def test_pages_do_not_call_google_fonts(self):
@@ -176,3 +254,69 @@ class SelfHostedFontsTests(SimpleTestCase):
 
         for name in ("lilita-one-latin.woff2", "nunito-latin.woff2"):
             self.assertIsNotNone(finders.find(f"game/fonts/{name}"), name)
+
+
+class ContrastTests(SimpleTestCase):
+    """QUAL-07 : le bandeau « tous les autres joueurs sont des IA » (AI Act)
+    utilise --color-blood-light sur fond noir ; WCAG 2 AA exige 4,5:1."""
+
+    @staticmethod
+    def _luminance(hexa: str) -> float:
+        channels = [int(hexa[i:i + 2], 16) / 255 for i in (0, 2, 4)]
+        channels = [c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4 for c in channels]
+        return 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2]
+
+    def _ratio(self, fg: str, bg: str) -> float:
+        high, low = sorted((self._luminance(fg), self._luminance(bg)), reverse=True)
+        return (high + 0.05) / (low + 0.05)
+
+    def test_ai_warning_colour_meets_wcag_aa_on_black_and_ink(self):
+        import re
+        from pathlib import Path
+
+        css = (Path(__file__).resolve().parents[1] / "styles" / "source.css").read_text(encoding="utf-8")
+        colour = lambda name: re.search(rf"--color-{name}:\s*#([0-9a-fA-F]{{6}})", css).group(1)
+        for background in ("000000", colour("ink")):
+            self.assertGreaterEqual(self._ratio(colour("blood-light"), background), 4.5, background)
+
+
+class ResponsiveLayoutTests(SimpleTestCase):
+    """Garde-fous de mise en page, mesurés dans un navigateur (voir PR) :
+    les classes Tailwind ci-dessous corrigent un débordement observé."""
+
+    def test_role_selector_uses_two_columns_in_the_narrow_desktop_panel(self):
+        # QUAL-08 : entre 1024 et 1280 px, la page passe en deux colonnes et
+        # 4 boutons par ligne ne tiennent plus dans le panneau.
+        self.assertContains(Client().get("/"), "sm:grid-cols-4 lg:grid-cols-2 xl:grid-cols-4")
+
+    def test_player_list_uses_one_column_on_small_phones(self):
+        # QUAL-12 : à 390 px, deux colonnes tronquaient « Pseudo (toi) ».
+        from django.template.loader import render_to_string
+        from django.test import RequestFactory
+
+        play = render_to_string("game/play.html", request=RequestFactory().get("/jouer/"))
+        self.assertIn('id="players" class="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-1"', play)
+
+
+class ErrorPagesTests(SimpleTestCase):
+    """QUAL-17 : pages d'erreur aux couleurs du jeu, favicon déclaré."""
+
+    def test_unknown_url_renders_the_game_404_page(self):
+        resp = Client().get("/cette-page-n-existe-pas/")
+        self.assertEqual(resp.status_code, 404)
+        self.assertContains(resp, "Page introuvable", status_code=404)
+        self.assertContains(resp, "css/tailwind.css", status_code=404)
+
+    def test_server_error_renders_the_game_500_page(self):
+        from django.test import RequestFactory
+        from django.views.defaults import server_error
+
+        resp = server_error(RequestFactory().get("/"))
+        self.assertEqual(resp.status_code, 500)
+        self.assertIn("Erreur du serveur", resp.content.decode())
+
+    def test_pages_declare_a_collectable_favicon(self):
+        from django.contrib.staticfiles import finders
+
+        self.assertContains(Client().get("/"), 'rel="icon"')
+        self.assertIsNotNone(finders.find("game/favicon.svg"))

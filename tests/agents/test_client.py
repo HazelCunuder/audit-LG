@@ -254,3 +254,33 @@ def test_the_client_waits_only_once_per_call():
     with pytest.raises(GroqError):
         client.complete("sys", "user")
     assert waits == [2.0]
+
+
+# --- RGPD-03 : destinataires des données maîtrisés --------------------------
+
+def test_openrouter_requests_refuse_data_collection():
+    session = FakeSession([ok_response("ok")])
+    OpenRouterClient(models=["m/free"], api_key="k", session=session).complete("sys", "user")
+    assert session.requests[0]["json"]["provider"] == {"data_collection": "deny"}
+
+
+def test_groq_requests_do_not_carry_openrouter_preferences():
+    session = FakeSession([ok_response("ok")])
+    GroqClient(models=["m"], api_key="k", session=session).complete("sys", "user")
+    assert "provider" not in session.requests[0]["json"]
+
+
+def test_openrouter_refuses_random_routers_even_when_configured(monkeypatch):
+    monkeypatch.setenv("OPENROUTER_MODELS", "m/free,openrouter/free,openrouter/auto")
+    assert OpenRouterClient(api_key="k", session=FakeSession([])).models == ["m/free"]
+
+
+def test_shipped_configuration_does_not_use_the_random_router():
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[2]
+    for name in ("render.yaml", ".env.example"):
+        # Les lignes de liste de modèles sont celles qui citent un modèle « :free ».
+        model_lines = [l for l in (root / name).read_text().splitlines() if ":free" in l and not l.lstrip().startswith("#")]
+        assert model_lines, name
+        assert not any("openrouter/free" in l for l in model_lines), name

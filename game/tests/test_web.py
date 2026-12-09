@@ -296,3 +296,27 @@ class ResponsiveLayoutTests(SimpleTestCase):
 
         play = render_to_string("game/play.html", request=RequestFactory().get("/jouer/"))
         self.assertIn('id="players" class="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-1"', play)
+
+
+class ErrorPagesTests(SimpleTestCase):
+    """QUAL-17 : pages d'erreur aux couleurs du jeu, favicon déclaré."""
+
+    def test_unknown_url_renders_the_game_404_page(self):
+        resp = Client().get("/cette-page-n-existe-pas/")
+        self.assertEqual(resp.status_code, 404)
+        self.assertContains(resp, "Page introuvable", status_code=404)
+        self.assertContains(resp, "css/tailwind.css", status_code=404)
+
+    def test_server_error_renders_the_game_500_page(self):
+        from django.test import RequestFactory
+        from django.views.defaults import server_error
+
+        resp = server_error(RequestFactory().get("/"))
+        self.assertEqual(resp.status_code, 500)
+        self.assertIn("Erreur du serveur", resp.content.decode())
+
+    def test_pages_declare_a_collectable_favicon(self):
+        from django.contrib.staticfiles import finders
+
+        self.assertContains(Client().get("/"), 'rel="icon"')
+        self.assertIsNotNone(finders.find("game/favicon.svg"))

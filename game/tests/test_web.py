@@ -225,3 +225,39 @@ class SecurityHeadersTests(SimpleTestCase):
         session.abandon()
         self.assertNotIn("onsubmit=", html)
         self.assertIn('data-confirm="Abandonner la partie ?"', html)
+
+
+class HealthCheckTests(SimpleTestCase):
+    """QUAL-11 : /healthz/ vérifie le moteur et le thread de jeu, pas seulement Django."""
+
+    def tearDown(self):
+        session.abandon()
+
+    def test_healthy_without_game(self):
+        session.abandon()
+        response = Client().get("/healthz/")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["status"], "ok")
+
+    @override_settings(**FAST)
+    def test_healthy_while_a_game_is_running(self):
+        Client().post("/nouvelle-partie/", WOLF_ALICE)
+        response = Client().get("/healthz/")
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.json()["partie_en_cours"])
+
+    def test_unhealthy_when_the_game_thread_is_dead(self):
+        from unittest import mock
+
+        with mock.patch.object(session, "running", True), \
+                mock.patch("game.views.threading.enumerate", return_value=[]):
+            response = Client().get("/healthz/")
+        self.assertEqual(response.status_code, 503)
+        self.assertIn("thread de jeu arrêté", response.json()["problemes"][0])
+
+    def test_unhealthy_when_the_engine_is_broken(self):
+        from unittest import mock
+
+        with mock.patch("game.views.new_roster", side_effect=RuntimeError("cassé")):
+            response = Client().get("/healthz/")
+        self.assertEqual(response.status_code, 503)

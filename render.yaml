@@ -12,7 +12,7 @@ services:
       && python manage.py migrate --noinput
       && python manage.py ensure_admin
     startCommand: daphne -b 0.0.0.0 -p $PORT config.asgi:application
-    healthCheckPath: /
+    healthCheckPath: /healthz/
     envVars:
       - key: PYTHON_VERSION
         value: 3.12.3

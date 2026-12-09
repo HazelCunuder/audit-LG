@@ -1,14 +1,17 @@
+import random
 import re
 import secrets
+import threading
 import unicodedata
 
 from django.conf import settings
+from django.http import JsonResponse
 from django.shortcuts import redirect, render
 from django.views.decorators.http import require_POST
 
 from agents.provider import NARRATEUR_LABEL
 from engine.models import Role
-from engine.roster import PRENOMS
+from engine.roster import PRENOMS, new_game as new_roster
 from game.session import session
 
 MAX_PSEUDO_LEN = 20
@@ -93,3 +96,29 @@ def abandon(request):
     if session.is_owner(_owner(request)):
         session.abandon()
     return redirect("home")
+
+
+GAME_LOOP_THREAD = "game-loop"  # nom donné au thread de jeu par game/session.py
+
+
+def healthz(request):
+    """Contrôle de santé pour Render (QUAL-11).
+
+    `/` répondait 200 même si le thread de jeu était mort. Ici :
+    - le moteur doit savoir créer une partie (imports, règles, distribution des rôles) ;
+    - si une partie est « en cours », son thread de jeu doit être vivant.
+    Réponse 503 sinon, pour que Render redémarre le service.
+    """
+    problems = []
+    try:
+        state = new_roster("sante", rng=random.Random(0))
+        if len(state.players) != 6:
+            problems.append("distribution des rôles incorrecte")
+    except Exception:
+        problems.append("le moteur ne sait plus créer une partie")
+    running = bool(session.running)
+    if running and not any(t.name == GAME_LOOP_THREAD and t.is_alive() for t in threading.enumerate()):
+        problems.append("partie en cours mais thread de jeu arrêté")
+    status = 503 if problems else 200
+    return JsonResponse({"status": "ok" if not problems else "erreur", "partie_en_cours": running,
+                         "problemes": problems}, status=status)

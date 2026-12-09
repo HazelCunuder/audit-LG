@@ -69,3 +69,11 @@ def test_check_deploy_flags_the_default_admin_url():
 def test_admin_url_comes_from_the_environment():
     result = run_settings("print(settings.ADMIN_URL)", DJANGO_DEBUG="1", DJANGO_ADMIN_URL="/gestion-7f3k2/")
     assert result.stdout.strip() == "gestion-7f3k2/"
+
+
+def test_health_check_is_not_redirected_to_https():
+    code = ("from django.test import Client; c = Client(HTTP_HOST='localhost'); "
+            "print(c.get('/healthz/').status_code, c.get('/').status_code)")
+    result = run_settings(code, DJANGO_DEBUG="0", DJANGO_SECRET_KEY="une-vraie-cle")
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.split()[-2:] == ["200", "301"]

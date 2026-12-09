@@ -24,6 +24,9 @@ class SessionTests(SimpleTestCase):
     def tearDown(self):
         session.abandon()
 
+    # Sans l'abandon pour inactivité (SEC-02), qui arrêterait cette partie au 3e délai dépassé :
+    # ce test vérifie que le moteur ne bloque jamais, même sans aucune réponse humaine.
+    @override_settings(MAX_HUMAN_TIMEOUTS=0)
     def test_full_game_runs_to_a_winner_even_if_human_never_answers(self):
         self.assertTrue(session.start("owner", "Alice"))
         self.assertTrue(wait_until(lambda: session.finished and not session.running))
@@ -164,3 +167,53 @@ class AIStatsTests(SimpleTestCase):
         session.engine.state.phase = Phase.NUIT_LOUPS
         session._record_ai_call(gen, "nuit", {"total_tokens": 5})
         self.assertEqual(session.snapshot()["ai_stats"], {"model": "nuit", "calls": 1, "total_tokens": 5})
+
+
+@override_settings(FAKE_AI=True, FAKE_AI_DELAY_S=0.2, PHASE_PAUSE_S=0, HUMAN_TIMEOUT_S=5, DEBATE_DURATION_S=60,
+                   IDLE_ABANDON_S=0.1)
+class GhostGameTests(SimpleTestCase):
+    """SEC-02 : une partie lancée sans navigateur, ou laissée à l'abandon, ne tourne pas indéfiniment."""
+
+    def setUp(self):
+        session.abandon()
+        session.reset()
+        session.clients = 0
+
+    def tearDown(self):
+        session.abandon()
+        session.clients = 0
+
+    def test_game_without_any_client_is_abandoned(self):
+        session.start("owner", "Alice")
+        self.assertIsNotNone(session._idle_timer)
+        self.assertTrue(wait_until(lambda: not session.running, timeout=5))
+
+    def test_client_connecting_in_time_keeps_the_game(self):
+        session.start("owner", "Alice")
+        session.client_connected(session.game_id)
+        time.sleep(0.4)
+        self.assertTrue(session.running)
+
+    @override_settings(MAX_GAME_DURATION_S=0.3, IDLE_ABANDON_S=30)
+    def test_game_is_abandoned_after_its_maximum_duration(self):
+        session.start("owner", "Alice")
+        session.client_connected(session.game_id)
+        self.assertTrue(session.running)
+        self.assertTrue(wait_until(lambda: not session.running, timeout=5))
+
+    @override_settings(MAX_GAME_DURATION_S=0.3, IDLE_ABANDON_S=30)
+    def test_maximum_duration_timer_of_an_old_game_does_not_stop_the_new_one(self):
+        session.start("owner", "Alice")
+        with self.settings(MAX_GAME_DURATION_S=60):
+            session.start("owner", "Alice")
+        session.client_connected(session.game_id)
+        time.sleep(0.6)
+        self.assertTrue(session.running)
+
+    @override_settings(FAKE_AI_DELAY_S=0, HUMAN_TIMEOUT_S=0.05, IDLE_ABANDON_S=30, MAX_HUMAN_TIMEOUTS=3)
+    def test_game_is_abandoned_after_consecutive_human_timeouts(self):
+        session.start("owner", "Alice", Role.LOUP)  # le loup humain est sollicité dès la 1re nuit
+        session.client_connected(session.game_id)
+        self.assertTrue(wait_until(lambda: not session.running, timeout=10))
+        self.assertFalse(session.finished)  # arrêtée pour inactivité, pas arrivée au bout
+        self.assertGreaterEqual(session.human.consecutive_timeouts, 3)

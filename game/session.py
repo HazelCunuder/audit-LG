@@ -13,6 +13,7 @@ import random
 import threading
 import time
 import uuid
+from collections import deque
 
 from channels.layers import get_channel_layer
 from django.conf import settings
@@ -35,6 +36,68 @@ PHASE_LABELS = {
     Phase.TERMINEE: "Partie terminée",
 }
 WINNER_LABELS = {Camp.LOUPS: "Les Loups-Garous", Camp.VILLAGEOIS: "Le Village"}
+
+# Garde-fous contre les parties fantômes (SEC-02). Réglables dans les settings
+# sans y être obligatoires : la valeur par défaut s'applique si le réglage manque.
+DEFAULT_MAX_GAME_DURATION_S = 45 * 60  # au-delà, la partie est abandonnée
+DEFAULT_MAX_HUMAN_TIMEOUTS = 3  # délais humains dépassés d'affilée avant abandon (0 = jamais)
+DEFAULT_MAX_GAMES_PER_IP_PER_HOUR = 3  # avec de vraies IA ; désactivé (0) avec FAKE_AI
+START_WINDOW_S = 3600
+
+
+def max_game_duration_s() -> float:
+    return getattr(settings, "MAX_GAME_DURATION_S", DEFAULT_MAX_GAME_DURATION_S)
+
+
+def max_human_timeouts() -> int:
+    return getattr(settings, "MAX_HUMAN_TIMEOUTS", DEFAULT_MAX_HUMAN_TIMEOUTS)
+
+
+def max_games_per_ip() -> int:
+    """Nombre de parties qu'une même IP peut lancer par heure (0 = pas de limite).
+
+    Par défaut, la limite ne s'applique qu'avec de vraies IA : c'est leur quota
+    qu'elle protège. Avec FAKE_AI (développement, tests, preuves d'audit), aucune
+    limite, sauf réglage explicite.
+    """
+    value = getattr(settings, "MAX_GAMES_PER_IP_PER_HOUR", None)
+    if value is None:
+        return 0 if settings.FAKE_AI else DEFAULT_MAX_GAMES_PER_IP_PER_HOUR
+    return value
+
+
+class StartLimiter:
+    """Compte les parties lancées par adresse IP sur une fenêtre glissante d'une heure."""
+
+    def __init__(self, window_s: float = START_WINDOW_S):
+        self.window_s = window_s
+        self._lock = threading.Lock()
+        self._starts: dict[str, deque] = {}
+
+    def _prune(self, ip: str, now: float) -> deque:
+        starts = self._starts.setdefault(ip, deque())
+        while starts and starts[0] <= now - self.window_s:
+            starts.popleft()
+        if not starts:
+            del self._starts[ip]
+            return deque()
+        return starts
+
+    def allowed(self, ip: str, limit: int) -> bool:
+        if limit <= 0:
+            return True
+        with self._lock:
+            return len(self._prune(ip, time.monotonic())) < limit
+
+    def record(self, ip: str) -> None:
+        with self._lock:
+            now = time.monotonic()
+            self._prune(ip, now)
+            self._starts.setdefault(ip, deque()).append(now)
+
+    def clear(self) -> None:
+        with self._lock:
+            self._starts.clear()
 
 
 class GameSession:
@@ -64,6 +127,7 @@ class GameSession:
         # Clients WebSocket connectés ; sans client, la partie est abandonnée après un délai.
         self.clients: int = getattr(self, "clients", 0)
         self._idle_timer: threading.Timer | None = getattr(self, "_idle_timer", None)
+        self._max_timer: threading.Timer | None = getattr(self, "_max_timer", None)
 
     # --- état -------------------------------------------------------------
     @property
@@ -100,6 +164,7 @@ class GameSession:
             if old_human:
                 old_human.cancel()
             old_group = self.group
+            self._cancel_max_timer()
             self.reset()
             # Les compteurs de présence et le minuteur d'abandon appartiennent à
             # l'ancienne partie : ses onglets ne doivent pas maintenir celle-ci en vie.
@@ -110,7 +175,11 @@ class GameSession:
             gen, stop = self._gen, self._stop
             self.engine = GameEngine(debate_duration_s=settings.DEBATE_DURATION_S, rng=random.Random())
             state = self.engine.start(pseudo, human_role)
-            self.human = HumanProvider(settings.HUMAN_TIMEOUT_S, on_change=self.publish)
+            self.human = HumanProvider(
+                settings.HUMAN_TIMEOUT_S, on_change=self.publish,
+                max_consecutive_timeouts=max_human_timeouts(),
+                on_inactive=lambda: self._abandon_if_current(gen),
+            )
             engine = self.engine
             cost_tracker = None if settings.FAKE_AI else RoundCostTracker(lambda: engine.state.cycle)
             ai = build_ai_provider(state, fake=settings.FAKE_AI, fake_delay_s=settings.FAKE_AI_DELAY_S,
@@ -124,6 +193,13 @@ class GameSession:
             self.running = True
             threading.Thread(target=self._run, args=(gen, self.engine, provider, stop), daemon=True, name="game-loop").start()
             threading.Thread(target=self._watch, args=(gen,), daemon=True, name="game-watch").start()
+            # SEC-02 : sans aucun client connecté (partie lancée sans ouvrir /jouer/),
+            # la partie est abandonnée après le même délai de grâce qu'une déconnexion.
+            self._arm_idle_timer()
+            # Et quoi qu'il arrive, elle ne dure pas indéfiniment.
+            self._max_timer = threading.Timer(max_game_duration_s(), self._abandon_if_current, args=(gen,))
+            self._max_timer.daemon = True
+            self._max_timer.start()
         return True
 
     def _set_thinking(self, gen, name) -> None:
@@ -134,6 +210,7 @@ class GameSession:
         """Arrête la partie tout de suite. Le thread de jeu peut finir son appel IA en cours,
         mais la partie n'est plus « en cours » (plus de reprise possible, nouvelle partie permise)."""
         self._cancel_idle_timer()
+        self._cancel_max_timer()
         self._stop.set()
         if self.human:
             self.human.cancel()
@@ -160,17 +237,33 @@ class GameSession:
             self.clients = max(0, self.clients - 1)
             if self.clients or not self.running:
                 return
-            self._cancel_idle_timer()
-            gen = self._gen
-            timer = threading.Timer(settings.IDLE_ABANDON_S, self._abandon_if_idle, args=(gen,))
-            timer.daemon = True
-            self._idle_timer = timer
-            timer.start()
+            self._arm_idle_timer()
+
+    def _arm_idle_timer(self) -> None:
+        """Arme l'abandon automatique de la partie courante (à appeler sous self._lock)."""
+        self._cancel_idle_timer()
+        timer = threading.Timer(settings.IDLE_ABANDON_S, self._abandon_if_idle, args=(self._gen,))
+        timer.daemon = True
+        self._idle_timer = timer
+        timer.start()
 
     def _cancel_idle_timer(self) -> None:
         if self._idle_timer:
             self._idle_timer.cancel()
             self._idle_timer = None
+
+    def _cancel_max_timer(self) -> None:
+        if self._max_timer:
+            self._max_timer.cancel()
+            self._max_timer = None
+
+    def _abandon_if_current(self, gen) -> None:
+        """Abandonne la partie si c'est toujours celle identifiée par `gen`
+        (durée maximale atteinte, joueur inactif)."""
+        with self._lock:
+            if gen is not self._gen or not self.running:
+                return
+        self.abandon()
 
     def _abandon_if_idle(self, gen) -> None:
         with self._lock:
@@ -213,6 +306,7 @@ class GameSession:
                     self._pause(stop)
         finally:
             if gen is self._gen:
+                self._cancel_max_timer()
                 self.running = False
                 self.thinking = None
                 self.publish()
@@ -334,3 +428,4 @@ class GameSession:
 
 
 session = GameSession()
+start_limiter = StartLimiter()

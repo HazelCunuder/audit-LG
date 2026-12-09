@@ -7,7 +7,7 @@ from django.views.decorators.http import require_POST
 from agents.provider import NARRATEUR_LABEL
 from engine.models import Role
 from engine.roster import PRENOMS
-from game.session import session
+from game.session import max_games_per_ip, session, start_limiter
 
 MAX_PSEUDO_LEN = 20
 # Pseudos interdits à l'humain : le libellé des annonces du jeu (sinon ses messages
@@ -19,6 +19,12 @@ CHOOSABLE_ROLES = {"loup": Role.LOUP, "sorciere": Role.SORCIERE, "villageois": R
 
 def _owner(request) -> str | None:
     return request.session.get("player_key")
+
+
+def _client_ip(request) -> str:
+    # Derrière le proxy de Render, REMOTE_ADDR n'est la vraie adresse du client que si
+    # Daphne est lancé avec --proxy-headers (sinon toutes les requêtes partagent l'IP du proxy).
+    return request.META.get("REMOTE_ADDR") or "inconnue"
 
 
 def privacy(request):
@@ -45,10 +51,15 @@ def new_game(request):
     if pseudo.casefold() in RESERVED_PSEUDOS:
         return redirect("/?erreur=pseudo-reserve")
     human_role = CHOOSABLE_ROLES.get(request.POST.get("role", ""))  # absent ou « aleatoire » : tirage au sort
+    ip, limit = _client_ip(request), max_games_per_ip()
+    if not start_limiter.allowed(ip, limit):  # SEC-02 : limite de parties par IP et par heure
+        return redirect("/?erreur=limite")
     key = _owner(request) or secrets.token_urlsafe(16)
     request.session["player_key"] = key
     if not session.start(key, pseudo, human_role):
         return redirect("home")
+    if limit > 0:
+        start_limiter.record(ip)
     return redirect("play")
 
 

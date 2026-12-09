@@ -292,3 +292,42 @@ class AIHealthWithFallbackTests(SimpleTestCase):
             with self.assertRaises(LLMProviderError):
                 chain.complete("s", "u")
         self.assertTrue(health.down)
+
+
+class HumanInactivityTests(SimpleTestCase):
+    """SEC-02 : délais dépassés d'affilée -> joueur considéré comme parti."""
+
+    def test_on_inactive_called_after_n_consecutive_timeouts(self):
+        calls = []
+        human = HumanProvider(0.01, max_consecutive_timeouts=2, on_inactive=lambda: calls.append(1))
+        human.ask(("k", 1), dict(VOTE))
+        self.assertEqual(calls, [])
+        human.ask(("k", 2), dict(VOTE))
+        self.assertEqual(calls, [1])
+
+    def test_an_answer_resets_the_count(self):
+        calls = []
+        human = HumanProvider(1, max_consecutive_timeouts=2, on_inactive=lambda: calls.append(1))
+        human.timeout_s = 0.01
+        human.ask(("k", 1), dict(VOTE))
+        human.timeout_s = 1
+
+        def answer():
+            while human.pending is None:
+                time.sleep(0.005)
+            human.submit(human.pending["id"], {"target": "ia_1"})
+
+        t = threading.Thread(target=answer)
+        t.start()
+        self.assertIsNotNone(human.ask(("k", 2), dict(VOTE)))
+        t.join()
+        self.assertEqual(human.consecutive_timeouts, 0)
+        human.timeout_s = 0.01
+        human.ask(("k", 3), dict(VOTE))
+        self.assertEqual(calls, [])
+
+    def test_disabled_by_default(self):
+        human = HumanProvider(0.01)
+        for i in range(5):
+            human.ask(("k", i), dict(VOTE))
+        self.assertEqual(human.consecutive_timeouts, 5)  # compté, mais aucun abandon demandé

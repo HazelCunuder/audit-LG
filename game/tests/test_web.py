@@ -5,7 +5,7 @@ from channels.testing import WebsocketCommunicator
 from django.test import Client, SimpleTestCase, override_settings
 
 from config.asgi import application
-from game.session import session
+from game.session import session, start_limiter
 
 # Humain loup : il est sollicité dès la première nuit, donc la partie scriptée
 # l'attend au lieu de se terminer en quelques millisecondes s'il était tué d'emblée.
@@ -85,6 +85,53 @@ class ViewTests(SimpleTestCase):
         self.assertContains(owner.get("/"), "Reprendre ma partie")
         owner.post("/abandonner/")
         self.assertNotContains(owner.get("/"), "Reprendre ma partie")
+
+
+@override_settings(**FAST, MAX_GAMES_PER_IP_PER_HOUR=3)
+class StartRateLimitTests(SimpleTestCase):
+    """SEC-02 : une même IP ne peut pas lancer des parties en boucle."""
+
+    def setUp(self):
+        session.abandon()
+        session.reset()
+        start_limiter.clear()
+
+    def tearDown(self):
+        session.abandon()
+        start_limiter.clear()
+
+    def _start(self, ip="203.0.113.7"):
+        return Client(REMOTE_ADDR=ip).post("/nouvelle-partie/", WOLF_ALICE)
+
+    def test_fourth_game_in_an_hour_is_refused(self):
+        for _ in range(3):
+            self.assertEqual(self._start()["Location"], "/jouer/")
+            session.abandon()
+        resp = self._start()
+        self.assertIn("erreur=limite", resp["Location"])
+        self.assertFalse(session.running)
+
+    def test_limit_is_per_ip(self):
+        for _ in range(3):
+            self._start()
+            session.abandon()
+        self.assertEqual(self._start(ip="198.51.100.2")["Location"], "/jouer/")
+
+    def test_refused_starts_are_not_counted(self):
+        self._start(ip="198.51.100.2")  # partie d'un autre joueur en cours
+        for _ in range(5):
+            self.assertNotEqual(self._start()["Location"], "/jouer/")
+        session.abandon()
+        self.assertEqual(self._start()["Location"], "/jouer/")
+
+    def test_limit_error_is_explained(self):
+        self.assertContains(Client().get("/?erreur=limite"), "Trop de parties")
+
+    @override_settings(MAX_GAMES_PER_IP_PER_HOUR=None, FAKE_AI=True)
+    def test_no_limit_by_default_with_fake_ai(self):
+        for _ in range(5):
+            self.assertEqual(self._start()["Location"], "/jouer/")
+            session.abandon()
 
 
 @override_settings(**FAST)

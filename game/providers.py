@@ -20,9 +20,14 @@ NIGHT_PHASES = {Phase.NUIT_LOUPS.value, Phase.NUIT_SORCIERE.value}
 
 
 class HumanProvider:
-    def __init__(self, timeout_s: float, on_change=None):
+    def __init__(self, timeout_s: float, on_change=None, max_consecutive_timeouts: int = 0, on_inactive=None):
         self.timeout_s = timeout_s
         self._on_change = on_change or (lambda: None)
+        # SEC-02 : après N délais dépassés d'affilée (0 = jamais), le joueur est
+        # considéré comme parti et on_inactive est appelé (abandon de la partie).
+        self.max_consecutive_timeouts = max_consecutive_timeouts
+        self._on_inactive = on_inactive or (lambda: None)
+        self.consecutive_timeouts = 0
         self._cond = threading.Condition()
         self._pending: dict | None = None
         self._response: dict | None = None
@@ -49,12 +54,19 @@ class HumanProvider:
             self._cond.wait_for(lambda: self._answered or self._cancelled, timeout=self.timeout_s)
             answered = self._answered
             response = self._response if answered else None
-            if not answered and not self._cancelled:
+            inactive = False
+            if answered:
+                self.consecutive_timeouts = 0
+            elif not self._cancelled:
                 # Une fois le délai dépassé, on ne rattend pas pour la même clé
                 # (évite 2 x 75 s lors de la relance du vote, qui réutilise la clé).
                 self._expired.add(key)
+                self.consecutive_timeouts += 1
+                inactive = 0 < self.max_consecutive_timeouts <= self.consecutive_timeouts
             self._pending = None
         self._on_change()
+        if inactive:
+            self._on_inactive()  # hors du verrou : l'abandon appelle cancel()
         return response
 
     def cancel(self) -> None:

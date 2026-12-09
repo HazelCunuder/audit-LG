@@ -24,8 +24,13 @@ def new_game(
         roles.remove(human_role)
         roles.insert(0, human_role)
 
-    pairings = list(zip(PRENOMS, PERSONNALITES))
-    rng.shuffle(pairings)
+    # Prénoms et personnalités sont mélangés séparément : formées avant le
+    # mélange, les paires restaient figées (Ines toujours mauvaise joueuse, FON-06).
+    names = list(PRENOMS)
+    personalities = list(PERSONNALITES)
+    rng.shuffle(names)
+    rng.shuffle(personalities)
+    pairings = list(zip(names, personalities))
 
     players: dict[str, Player] = {
         "human": Player(

@@ -9,8 +9,9 @@
     <div class="flex flex-wrap items-center gap-2 text-sm">
       <span id="ai-stats" class="max-w-[22rem] truncate rounded-full bg-ink/60 px-3 py-1 tabular-nums text-parchment/80" title="Modèle d'IA utilisé et jetons consommés par la partie"></span>
       <span id="ai-down" role="status" tabindex="0" class="hidden cursor-help items-center gap-2 rounded-full bg-blood px-3 py-1 font-display" title="Quota atteint chez Groq et OpenRouter, clé invalide ou problème réseau. Les IA passent leur tour ou votent au hasard ; la partie continue, mais sans vraie discussion.">! IA injoignables</span>
+      <span id="ai-budget" role="status" tabindex="0" class="hidden cursor-help items-center gap-2 rounded-full bg-blood px-3 py-1 font-display" title="Limite de jetons de cette partie atteinte. Jusqu'à la fin de la partie, les IA ne parlent plus et leurs votes sont tirés au sort.">📉 Limite IA atteinte</span>
       <span id="phase" class="rounded-full border border-ember/60 bg-ink/60 px-3 py-1 font-display"></span>
-      <span id="debate-timer" class="hidden rounded-full bg-ink/60 px-3 py-1 tabular-nums"></span>
+      <span id="debate-timer" tabindex="0" class="hidden cursor-help rounded-full bg-ink/60 px-3 py-1 tabular-nums"></span>
       <span id="role" class="rounded-full bg-blood px-3 py-1 font-display"></span>
       <form method="post" action="{% url 'abandon' %}" data-confirm="Abandonner la partie ?">
         {% csrf_token %}<button class="btn btn-ghost !py-1 text-sm" type="submit">Abandonner</button>
@@ -22,6 +23,12 @@
     <span class="font-display text-blood-light">⚠️ Tous les autres joueurs sont des IA</span>
     <span class="text-cream/90">— tu es le seul humain de la partie.</span>
     <span class="text-parchment/70">· <a class="underline" href="{% url 'privacy' %}" target="_blank" rel="noopener">Confidentialité</a> · <a class="underline" href="{% url 'legal' %}" target="_blank" rel="noopener">Mentions légales</a></span>
+  </div>
+
+  <div id="ai-budget-banner" role="alert" class="hidden flex-wrap items-center justify-between gap-3 rounded-lg border border-blood bg-blood-dark/80 px-3 py-2 text-sm">
+    <p><strong class="font-display">📉 Limite d'IA atteinte pour cette partie.</strong>
+      Pour maîtriser les coûts, chaque partie dispose d'un nombre limité d'échanges avec les IA. Jusqu'à la fin de la partie, les IA ne parlent plus et leurs votes sont tirés au sort. Tu peux tout de même terminer la partie.</p>
+    <button id="ai-budget-close" type="button" class="btn btn-ghost !py-1 text-sm">Compris</button>
   </div>
 
   <div id="conn" class="hidden rounded-lg bg-blood-dark/80 px-3 py-2 text-center text-sm">Connexion perdue… reconnexion en cours.</div>

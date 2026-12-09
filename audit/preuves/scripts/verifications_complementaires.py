@@ -26,22 +26,45 @@ for s in range(300):
 print("[FON-06] personnalités observées par prénom sur 300 parties :", {k: sorted(v) for k, v in seen.items()})
 
 # 4. Vote : relance si réponse invalide ? (FON-03)
-from engine.provider import request_with_retry
+from engine.day import collect_votes
+from engine.models import Phase
 class P:
     n = 0
     def get_action(self, pid, ctx): P.n += 1; return {"message": None, "action": {"type": "day_vote", "target": "Sarah"}}
-request_with_retry(P(), "ia_1", {}, attempts=2)
-print(f"[FON-03] réponse présente mais cible invalide : {P.n} appel(s), pas de relance")
+st = new_game("x", rng=random.Random(0)); st.phase = Phase.JOUR_VOTE
+collect_votes(st, P(), rng=random.Random(0))
+per_voter = P.n / len(st.alive_ids())
+print(f"[FON-03] réponse présente mais cible invalide : {per_voter:.0f} appel(s) par votant, "
+      + ("pas de relance" if per_voter == 1 else "relance avec la raison du refus"))
 
 # 5. Client OpenRouter appelé sans clé (COUT-05)
-from agents.client import OpenRouterClient
-os.environ.pop("OPENROUTER_API_KEY", None)
-print("[COUT-05] clé OpenRouter sans variable :", OpenRouterClient(models=["m"]).api_key)
+import requests as _requests
+from game.providers import build_ai_provider
+sent = []
+_real_post = _requests.Session.post
+def _counting_post(self, url, **kw):
+    sent.append((url, kw.get("headers", {}).get("Authorization")))
+    raise _requests.ConnectionError("aucun réseau dans la preuve")
+_requests.Session.post = _counting_post
+saved = {k: os.environ.pop(k, None) for k in ("OPENROUTER_API_KEY", "GROQ_API_KEY")}
+os.environ["GROQ_API_KEY"] = "cle-groq-factice"  # Groq configuré, OpenRouter non : cas courant en local
+try:
+    ai = build_ai_provider(new_game("x", rng=random.Random(0)), fake=False)
+    ai.get_action("ia_1", {"phase": "jour_debat", "alive_players": [], "main_room_log": [], "self_role": "villageois"})
+finally:
+    _requests.Session.post = _real_post
+    os.environ.pop("GROQ_API_KEY", None)
+    os.environ.update({k: v for k, v in saved.items() if v is not None})
+sans_cle = sum(1 for _, auth in sent if auth in ("Bearer None", "Bearer "))
+print(f"[COUT-05] Groq en échec, OpenRouter sans clé : {sans_cle} requête(s) envoyée(s) avec « Bearer None » "
+      f"(sur {len(sent)} requêtes HTTP)")
 
-# 6. Latence pire cas réelle 
+# 6. Latence pire cas d'un tour d'IA, avec la chaîne de production (échéance du tour, PERF-01)
 import requests
-from agents.client import GroqClient, FallbackClient
+from agents.client import GroqClient, FallbackClient, OpenRouterClient, TurnDeadlineClient
 clock = [0.0]
+def now():
+    return clock[0]
 class R:
     def __init__(s, code, h=None): s.status_code, s.headers = code, h or {}
     def json(s): return {}
@@ -49,19 +72,21 @@ class Sess:
     def post(s, url, json, headers, timeout):
         if json["model"].endswith("a"):              # 1er modèle : 429 immédiat, retry-after 60
             return R(429, {"retry-after": "60"})
-        clock[0] += timeout; raise requests.Timeout() # autres modèles : délai dépassé (15 s)
+        clock[0] += timeout; raise requests.Timeout() # autres modèles : délai réseau dépassé
 sleep = lambda s: clock.__setitem__(0, clock[0] + s)
-mk = lambda cls: cls(models=["xa", "xb", "xc"], api_key="k", session=Sess(), sleep=sleep)
-try: FallbackClient([mk(GroqClient), mk(OpenRouterClient)]).complete("s", "u")
+def chain(session_cls):
+    mk = lambda cls: cls(models=["xa", "xb", "xc"], api_key="k", session=session_cls(), sleep=sleep, clock=now)
+    return TurnDeadlineClient(FallbackClient([mk(GroqClient), mk(OpenRouterClient)], clock=now), clock=now)
+try: chain(Sess).complete("s", "u")
 except Exception: pass
-print(f"[PERF-01] pire cas d'UN tour d'IA (3 modèles par fournisseur) : {clock[0]:.0f} s")
+print(f"[PERF-01] pire cas d'UN tour d'IA (3 modèles par fournisseur, 429 puis délais) : {clock[0]:.0f} s")
 clock[0] = 0.0
 class Sess2(Sess):
     def post(s, url, json, headers, timeout):
         clock[0] += timeout; raise requests.Timeout()
-try: FallbackClient([GroqClient(models=list("abc"), api_key="k", session=Sess2(), sleep=sleep), OpenRouterClient(models=list("abc"), api_key="k", session=Sess2(), sleep=sleep)]).complete("s", "u")
+try: chain(Sess2).complete("s", "u")
 except Exception: pass
-print(f"[PERF-01] si tous les modèles dépassent le délai (pas de 429, donc pas d'attente) : {clock[0]:.0f} s")
+print(f"[PERF-01] si tous les modèles dépassent le délai : {clock[0]:.0f} s")
 
 # 7. Contraste du bandeau « tous les autres joueurs sont des IA » (QUAL-07), formule WCAG 2
 import re

@@ -3,6 +3,15 @@
   const $ = (id) => document.getElementById(id);
   const ROLE_EMOJI = { loup: "🐺", sorciere: "🧙‍♀️", villageois: "🧑‍🌾" };
   let state = null, clockOffset = 0, pendingId = null, ws = null, retry = 0;
+  // Le bandeau « limite d'IA atteinte » peut être fermé (mémorisé pour l'onglet) ;
+  // le badge de l'en-tête, lui, reste jusqu'à la fin de la partie.
+  const BUDGET_BANNER_KEY = "loupgarou.budgetBannerClosed";
+  const storage = {
+    get() { try { return sessionStorage.getItem(BUDGET_BANNER_KEY) === "1"; } catch (e) { return false; } },
+    set() { try { sessionStorage.setItem(BUDGET_BANNER_KEY, "1"); } catch (e) { /* stockage indisponible */ } },
+    clear() { try { sessionStorage.removeItem(BUDGET_BANNER_KEY); } catch (e) { /* stockage indisponible */ } },
+  };
+  let budgetBannerClosed = storage.get();
 
   function el(tag, cls, text) {
     const e = document.createElement(tag);
@@ -177,6 +186,21 @@
     chip.title = `Modèle d'IA utilisé · ${stats.calls} appel${stats.calls > 1 ? "s" : ""} · ${tokens} jetons consommés par la partie`;
   }
 
+  // Budget de jetons de la partie épuisé (COUT-01) : les IA ne répondent plus.
+  // Bandeau explicatif (refermable) et badge permanent jusqu'à la fin de la partie.
+  function renderAiBudget(exhausted) {
+    if (!exhausted && budgetBannerClosed) {
+      // Nouvelle partie : le bandeau pourra de nouveau s'afficher.
+      budgetBannerClosed = false;
+      storage.clear();
+    }
+    const showBanner = exhausted && !budgetBannerClosed;
+    $("ai-budget").classList.toggle("hidden", !exhausted);
+    $("ai-budget").classList.toggle("flex", exhausted);
+    $("ai-budget-banner").classList.toggle("hidden", !showBanner);
+    $("ai-budget-banner").classList.toggle("flex", showBanner);
+  }
+
   function render() {
     const s = state;
     if (!s || !s.active) { location.href = "/"; return; }
@@ -186,6 +210,7 @@
     $("scene").classList.toggle("day", !s.is_night);
     $("ai-down").classList.toggle("hidden", !s.ai_down);
     $("ai-down").classList.toggle("flex", s.ai_down);
+    renderAiBudget(!!s.ai_budget_exhausted);
     $("phase").textContent = (s.is_night ? "🌙 " : "☀️ ") + s.phase_label + " · tour " + s.cycle;
     $("role").textContent = (ROLE_EMOJI[s.me.role] || "") + " Tu es " + s.me.role_label;
     renderPlayers(s);
@@ -226,10 +251,14 @@
       $("bar").style.width = Math.min(100, (left / (state.human_timeout || 75)) * 100) + "%";
       $("timer").textContent = `Temps restant : ${Math.ceil(left)} s — passé ce délai, une action par défaut sera choisie pour toi.`;
     }
+    // Débat : le tour de parole en cours (COUT-01 : au plus N tours, puis droit de
+    // réponse). Le temps restant n'est qu'une limite de sécurité, en infobulle.
     const dt = $("debate-timer");
     if (state.debate_deadline) {
       const left = Math.max(0, Math.ceil(state.debate_deadline - now));
-      dt.textContent = `Débat ${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}`;
+      const r = state.debate_round, n = state.debate_max_rounds;
+      dt.textContent = !r ? "Débat" : r <= n ? `Débat · tour ${r}/${n}` : "Débat · droit de réponse";
+      dt.title = `Temps maximal restant : ${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}`;
       dt.classList.remove("hidden");
     } else dt.classList.add("hidden");
   }, 250);
@@ -240,6 +269,12 @@
     form.addEventListener("submit", (event) => {
       if (!window.confirm(form.dataset.confirm)) event.preventDefault();
     });
+  });
+
+  $("ai-budget-close").addEventListener("click", () => {
+    budgetBannerClosed = true;
+    storage.set();
+    if (state) render();
   });
 
   connect();

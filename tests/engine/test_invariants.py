@@ -54,9 +54,15 @@ class ChaoticPlayers:
             assert context["known_wolf_ids"] == [], f"{player_id} (non-loup) connaît les loups"
         if "wolf_target_tonight" in context:
             assert player.role == Role.SORCIERE, f"{player_id} (non-sorcière) connaît la cible des loups"
-        assert all(a["type"].startswith("witch_") for a in context["my_night_actions"])
-        if player.role != Role.SORCIERE:
-            assert context["my_night_actions"] == [], f"{player_id} voit des actions de nuit"
+        # FON-02 : le salon des loups n'est montré qu'aux loups, et seulement la nuit des loups.
+        if context["phase"] != "nuit_loups":
+            assert context["wolf_room_log"] is None, f"{player_id} voit le salon des loups hors de la nuit"
+        # Actions de nuit : seulement les siennes (potions pour la sorcière, FON-08 ;
+        # cibles désignées pour un loup, FON-02), jamais celles des autres.
+        own_types = {Role.SORCIERE: ("witch_heal", "witch_poison"), Role.LOUP: ("night_kill_target",)}
+        for action in context["my_night_actions"]:
+            assert action["type"] in own_types.get(player.role, ()), \
+                f"{player_id} ({player.role.value}) voit l'action de nuit {action['type']}"
 
         # --- réponse aléatoire, valide ou non --------------------------------
         roll = self.rng.random()

@@ -5,7 +5,7 @@ import time
 from typing import Callable
 
 from engine import day, night, roster, victory
-from engine.models import Camp, GameState, Phase, Role
+from engine.models import ActionType, Camp, GameState, Phase, Role
 from engine.provider import ActionProvider
 
 # Nombre maximal de manches (nuit + jour) d'une partie. Une partie de 6 joueurs
@@ -61,6 +61,11 @@ class GameEngine:
         state.phase = Phase.NUIT_LOUPS
         wolf_target = night.resolve_wolf_phase(state, provider, rng=self.rng)
         state.last_wolf_target = wolf_target
+        # Résumé de jour des loups (FON-02) : chaque loup vivant garde la cible de
+        # la nuit, au même format que les potions de la sorcière (FON-08).
+        for wolf in state.wolves():
+            if wolf.alive:
+                state.record_night_action(wolf.id, ActionType.NIGHT_KILL_TARGET.value, wolf_target)
 
         # La sorcière se réveille à son tour, découvre la cible des loups
         # et décide d'utiliser, ou non, sa potion de soin et/ou de poison.
@@ -71,6 +76,7 @@ class GameEngine:
         # cette nuit (soin et poison pris en compte) et on l'annonce.
         dead_ids = night.apply_night_deaths(state, wolf_target, healed, poisoned_id)
 
+        state.day_log_starts.append(len(state.main_room_log))  # COUT-03 : début du jour
         state.main_room_log.append({"author": None, "text": "☀️ Le jour se lève, le village se réveille…"})
         if dead_ids:
             pseudos = ", ".join(state.players[pid].pseudo for pid in dead_ids)

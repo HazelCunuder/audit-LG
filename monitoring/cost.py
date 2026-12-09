@@ -1,12 +1,15 @@
 """Suivi du coût en jetons (tokens) par manche de jeu, enregistré en base.
 
 Une manche = un cycle du moteur (nuit + jour, `GameState.cycle`). Chaque appel
-LLM réussi rapporte son `usage` (renvoyé par l'API façon OpenAI) ; on ajoute
+LLM facturé rapporte son `usage` (renvoyé par l'API façon OpenAI) ; on ajoute
 ses jetons à la ligne `RoundCost` de la manche en cours. L'écriture a lieu à
 chaque appel, pour qu'une partie abandonnée garde quand même ses chiffres.
 
 La ligne `Game` n'est créée qu'au premier usage reçu : une partie sans aucun
 appel LLM (IA scriptée, abandon immédiat) ne laisse rien en base.
+
+Les chiffres se consultent dans l'admin Django (monitoring/admin.py) ou
+directement dans les tables `Game` et `RoundCost`.
 """
 
 from __future__ import annotations
@@ -23,7 +26,6 @@ from django.utils import timezone
 from monitoring.models import Game, RoundCost
 
 logger = logging.getLogger(__name__)
-TOKEN_FIELDS = ("prompt_tokens", "completion_tokens", "total_tokens")
 
 
 def _to_int(value) -> int:
@@ -70,17 +72,3 @@ class RoundCostTracker:
                 completion_tokens=F("completion_tokens") + completion,
                 total_tokens=F("total_tokens") + total,
             )
-
-    def report(self) -> dict:
-        """Résumé de la partie : jetons par manche et total."""
-        rounds = list(
-            RoundCost.objects.filter(game__game_id=self.game_id)
-            .order_by("round")
-            .values("round", "calls", *TOKEN_FIELDS)
-        )
-        return {
-            "game_id": self.game_id,
-            "started_at": self.started_at.isoformat(),
-            "rounds": rounds,
-            "total": {f: sum(r[f] for r in rounds) for f in ("calls", *TOKEN_FIELDS)},
-        }

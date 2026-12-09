@@ -17,14 +17,17 @@ from __future__ import annotations
 import html
 import logging
 import re
+import unicodedata
 
 from typing import Protocol
 
-from agents.client import LLMProviderError
+from agents.client import LLMProviderError, TokenBudgetExceeded
 from agents.moderation import is_blocked
 from agents.prompts import assemble_system_prompt
 from agents.schema import ResponseParseError, parse_response
 from engine.models import Role
+
+logger = logging.getLogger(__name__)
 
 NARRATEUR_LABEL = "Narrateur"
 logger = logging.getLogger(__name__)
@@ -35,6 +38,55 @@ class CompletionClient(Protocol):
     FallbackClient, ou le MonitoredClient de game/providers.py qui les enveloppe."""
 
     def complete(self, system_prompt: str, user_content: str) -> str: ...
+
+# FON-02 : vocabulaire qui, dans un message PUBLIC d'un loup, trahit le salon des
+# loups ou la concertation de la nuit. Comparé au texte en minuscules et sans accents.
+_NIGHT = r"(cette nuit|la nuit derniere|hier soir)"
+_WE = r"(nous avons|on a|et moi avons)"
+_NIGHT_VERBS = r"(choisi|designe|tue|cible|vise|attaque)"
+_WOLF_SECRET_PATTERNS = [
+    re.compile(p) for p in (
+        r"\bantre\b",
+        r"\bsalon (des loups|prive|secret)\b",
+        r"\b(mon|ma|notre) (allie|alliee|complice|acolyte)\b",
+        r"\b(notre|nos) (victime|victimes|proie|proies)\b",
+        rf"\b{_WE} (devore|mange)\b",
+        # Verbes ambigus (« on a choisi de voter… ») : suspects seulement avec la nuit,
+        # dans la même phrase.
+        rf"\b{_NIGHT}\b[^.!?]{{0,60}}\b{_WE} {_NIGHT_VERBS}\b",
+        rf"\b{_WE} {_NIGHT_VERBS}\b[^.!?]{{0,60}}\b{_NIGHT}\b",
+        # Révélation du binôme. Annoncer son propre rôle, même vrai, reste permis :
+        # c'est un bluff que personne ne peut vérifier (FON-09). Dénoncer aussi son
+        # allié n'est pas un bluff, c'est la fuite classique d'une IA.
+        r"\b(nous sommes|on est|nous etions|on etait) (les |des |tous les deux )?loups?\b",
+        r"\bet moi,? (sommes|on est|etions|on etait) (les |des )?loups?\b",
+        r"\b(est|sont|etait|etaient) (un |une |des )?loups? comme moi\b",
+    )
+]
+WOLF_LEAK_RETRY_INSTRUCTION = (
+    "Ton message précédent n'a pas été publié : il révélait des secrets des loups "
+    "(antre, concertation ou cible de la nuit, allié). Réécris-le sans en parler, "
+    "comme un simple villageois."
+)
+DAY_PHASES = {"jour_debat", "jour_vote"}
+
+
+def _normalize(text: str) -> str:
+    decomposed = unicodedata.normalize("NFKD", text.lower())
+    return " ".join("".join(c for c in decomposed if not unicodedata.combining(c)).split())
+
+
+def _bare(text: str) -> str:
+    """Texte sans casse, accents ni ponctuation, pour comparer une cible à un pseudo (FON-03)."""
+    return " ".join(re.sub(r"[^\w\s-]", " ", _normalize(text)).split())
+
+
+def leaks_wolf_secret(message: str | None) -> bool:
+    """Le message public d'un loup trahit-il le salon ou la nuit des loups ? (FON-02)"""
+    if not message:
+        return False
+    text = _normalize(message)
+    return any(p.search(text) for p in _WOLF_SECRET_PATTERNS)
 
 # Description en français de chaque type d'action, à côté de la valeur exacte
 # attendue dans "type" : le prompt recevait sinon une liste Python brute
@@ -150,15 +202,24 @@ class AIActionProvider:
             return []
         lookup = {p["id"]: p["pseudo"] for p in (context.get("dead_players") or [])}
         lookup.update({p["id"]: p["pseudo"] for p in (context.get("alive_players") or [])})
+        dead_ids = {p["id"] for p in (context.get("dead_players") or [])}
         labels = {
             "witch_heal": "tu as sauvé {} avec ta potion de soin",
             "witch_poison": "tu as empoisonné {}",
+            # FON-02 : le jour, le loup ne reçoit plus le salon des loups, seulement ce résumé.
+            "night_kill_target": "les loups ont désigné {} comme victime",
         }
-        done = "; ".join(
-            f"nuit {a['cycle']} : " + labels.get(a["type"], a["type"] + " sur {}").format(self._pseudo(a["target"], lookup))
-            for a in actions
-        )
-        return [f"Tes actions secrètes des nuits passées (toi seul les connais) : {done}."]
+
+        def describe(a: dict) -> str:
+            text = labels.get(a["type"], a["type"] + " sur {}").format(self._pseudo(a["target"], lookup))
+            if a["type"] == "night_kill_target":
+                text += " (mort)" if a["target"] in dead_ids else " (a survécu)"
+            return f"nuit {a['cycle']} : {text}"
+
+        done = "; ".join(describe(a) for a in actions)
+        who = ("seuls les loups les connaissent" if context.get("self_role") == Role.LOUP.value
+               else "toi seul les connais")
+        return [f"Tes actions secrètes des nuits passées ({who}) : {done}."]
 
     def _wolf_target_lines(self, context: dict, pseudo_lookup: dict[str, str]) -> list[str]:
         """Réservé à la sorcière : qui les loups ont désigné cette nuit."""
@@ -242,6 +303,14 @@ class AIActionProvider:
         return public + expected + wolf_warning
 
     @staticmethod
+    def _is_public_wolf_leak(response: dict, context: dict) -> bool:
+        return (
+            context.get("self_role") == Role.LOUP.value
+            and context.get("phase") in DAY_PHASES
+            and leaks_wolf_secret(response.get("message"))
+        )
+
+    @staticmethod
     def _spoke_today(context: dict) -> bool:
         """Un joueur a-t-il parlé depuis le dernier lever du jour ?"""
         log = context.get("main_room_log") or []
@@ -284,6 +353,9 @@ class AIActionProvider:
         lines += self._night_action_lines(context)
         lines += self._wolf_target_lines(context, pseudo_lookup)
         lines.append(self._scene_line(context, pseudo_lookup))
+        if context.get("previous_error"):
+            # FON-03 : relance après une réponse refusée par le moteur.
+            lines.append(f"Ta réponse précédente n'a pas été retenue : {context['previous_error']} Réponds de nouveau.")
         lines.append(self._instructions_line(context, alive_players))
 
         return "\n".join(lines)
@@ -306,16 +378,62 @@ class AIActionProvider:
             message = re.sub(rf"\b{re.escape(player['id'])}\b", player["pseudo"], message)
         return {**response, "message": message}
 
+    def _resolve_target(self, response: dict, context: dict, player_id: str) -> dict:
+        """Ramène la cible à l'identifiant attendu par le moteur (FON-03).
+
+        Malgré la consigne, un modèle écrit parfois « Sarah », « ia_2 (Sarah) »
+        ou « ia_2. » au lieu de « ia_2 ». Seules ces écritures sont reconnues :
+        la cible entière, ponctuation, casse et accents mis à part, doit être
+        l'identifiant d'un joueur vivant, son pseudo, ou les deux ensemble pour
+        le même joueur. On la remplace alors par l'identifiant, sans appel en
+        plus. Tout le reste (« pas Sarah », « ia_2 (Paul) », « Sarah ou
+        Hélène ») est laissé tel quel : deviner risquerait de compter un vote
+        contre la mauvaise personne. Le moteur le refuse et relance le vote en
+        expliquant l'erreur. La légalité (mort, soi-même, loup visant un
+        loup…) reste vérifiée par le moteur.
+        """
+        action = response.get("action")
+        target = action.get("target") if isinstance(action, dict) else None
+        players = context.get("alive_players", [])
+        if not isinstance(target, str) or any(p["id"] == target for p in players):
+            return response
+        wanted = _bare(target)
+        matches = set()
+        for p in players:
+            pid, pseudo = _bare(p["id"]), _bare(p["pseudo"])
+            if wanted and wanted in {pid, pseudo, f"{pid} {pseudo}", f"{pseudo} {pid}"}:
+                matches.add(p["id"])
+        if len(matches) != 1:
+            return response
+        resolved = matches.pop()
+        logger.warning("Cible « %s » de %s ramenée à l'identifiant %s",
+                       target[:40], self._player_names.get(player_id, player_id), resolved)
+        return {**response, "action": {**action, "target": resolved}}
+
     def get_action(self, player_id: str, context: dict) -> dict | None:
         try:
             system_prompt = self._system_prompts[player_id]
             user_content = self._build_user_content(player_id, context)
             response = parse_response(self._client.complete(system_prompt, user_content))
+            if self._is_public_wolf_leak(response, context):
+                # FON-02 : garde-fou côté serveur, en plus de la consigne. On
+                # redemande une fois ; si la fuite persiste, le message n'est pas
+                # publié, mais l'action (le vote) reste valable.
+                logger.warning("Message public du loup IA %s refusé : il révélait le salon des loups",
+                               self._player_names.get(player_id, player_id))
+                retry = user_content + "\n" + WOLF_LEAK_RETRY_INSTRUCTION
+                response = parse_response(self._client.complete(system_prompt, retry))
+                if self._is_public_wolf_leak(response, context):
+                    logger.warning("Message public du loup IA %s de nouveau refusé : tour sans message",
+                                   self._player_names.get(player_id, player_id))
+                    response = {**response, "message": None}
+            response = self._resolve_target(response, context, player_id)
             return self._replace_ids_in_message(response, context)
-        except (LLMProviderError, ResponseParseError):
-            # Les deux échecs attendus : aucun fournisseur (Groq ou OpenRouter)
-            # n'a rien rendu d'exploitable, ou le modèle n'a pas respecté le
-            # contrat JSON.
+        except (LLMProviderError, TokenBudgetExceeded, ResponseParseError):
+            # Les échecs attendus : aucun fournisseur (Groq ou OpenRouter) n'a
+            # rien rendu d'exploitable, le budget de jetons de la partie est
+            # épuisé (COUT-01 : l'IA passe son tour, déjà signalé une fois par
+            # MonitoredClient), ou le modèle n'a pas respecté le contrat JSON.
             return None
         except Exception:
             # Défense en profondeur : le contrat de ce point de couture avec

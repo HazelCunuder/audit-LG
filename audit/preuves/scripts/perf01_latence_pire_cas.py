@@ -1,22 +1,44 @@
-"""PERF-01 — Un seul tour d'agent IA peut bloquer la partie plusieurs minutes.
+"""PERF-01 — Un seul tour d'agent IA peut-il bloquer la partie plusieurs minutes ?
 
-Chaîne réelle (game/providers.py:305-307, agents/client.py:149-174) : Groq
-(3 modèles) puis OpenRouter (3 modèles), délai réseau de 15 s par tentative,
-et une attente pouvant aller jusqu'à 60 s par fournisseur en cas de quota par
-minute (429). Le débat ne vérifie la fin du temps qu'entre deux tours
-(engine/day.py:38) : un tour lent dépasse donc les 180 s prévues.
+Avant correction : chaque modèle avait 15 s de délai réseau, une attente
+pouvait aller jusqu'à 60 s par fournisseur en cas de quota par minute (429),
+avec un deuxième passage, puis le fournisseur de secours : 210 s pour un tour,
+et 5 × 2 × 210 s = 35 min pour une phase de vote où les IA sont en panne.
 
-On simule ici les pannes avec une horloge virtuelle (aucun appel réseau).
+Ce script reproduit la chaîne de production (game/providers.py,
+build_ai_provider) : disjoncteur (MonitoredClient) → échéance du tour
+(TurnDeadlineClient) → Groq (3 modèles) puis OpenRouter (2 modèles). Les pannes
+sont simulées avec une horloge virtuelle : aucun appel réseau, aucune attente.
 """
+from contextlib import suppress
+
 import requests
 
 from _commun import setup
 
 setup()
 
-from agents.client import FallbackClient, GroqClient, LLMProviderError, OpenRouterClient  # noqa: E402
+from agents.client import (  # noqa: E402
+    FallbackClient,
+    GroqClient,
+    LLMProviderError,
+    OpenRouterClient,
+    TurnDeadlineClient,
+)
+from game.providers import AIHealth, MonitoredClient  # noqa: E402
 
-clock = {"t": 0.0}
+
+class Clock:
+    now = 0.0
+
+    def __call__(self):
+        return self.now
+
+    def sleep(self, seconds):
+        self.now += seconds
+
+
+clock = Clock()
 
 
 class Resp:
@@ -25,38 +47,38 @@ class Resp:
 
 
 class FailingSession:
-    """1er modèle : 429 (retry-after 60 s) ; les autres : délai réseau dépassé."""
-
-    def __init__(self, timeout):
-        self.timeout = timeout
+    """1er modèle de chaque fournisseur : 429 (retry-after 60 s) ; les autres : délai réseau dépassé."""
 
     def post(self, url, json, headers, timeout):
         if json["model"].startswith(("qwen", "google/gemma-4-31b")):
             return Resp(429, {"retry-after": "60"})
-        clock["t"] += timeout
+        clock.now += timeout
         raise requests.Timeout("simulé")
 
 
-def fake_sleep(s):
-    clock["t"] += s
+def build_chain():
+    kw = dict(api_key="k", session=FailingSession(), sleep=clock.sleep, clock=clock)
+    groq = GroqClient(**kw)
+    openrouter = OpenRouterClient(models=["google/gemma-4-31b-it:free", "google/gemma-4-26b-a4b-it:free"], **kw)
+    return TurnDeadlineClient(FallbackClient([groq, openrouter], clock=clock), clock=clock)
 
 
-def build():
-    kw = dict(api_key="k", sleep=fake_sleep)
-    groq = GroqClient(session=FailingSession(15), **kw)
-    orr = OpenRouterClient(models=["google/gemma-4-31b-it:free", "google/gemma-4-26b-a4b-it:free", "openrouter/free"],
-                           session=FailingSession(15), **kw)
-    return FallbackClient([groq, orr])
+# 1. Un tour d'IA, fournisseurs en panne totale.
+with suppress(LLMProviderError):
+    build_chain().complete("system", "user")
+turn = clock.now
+print(f"Durée d'UN tour d'agent en panne totale (horloge simulée) : {turn:.0f} s (avant correction : 210 s)")
 
-
-try:
-    build().complete("system", "user")
-except LLMProviderError:
-    pass
-print(f"Durée d'UN tour d'agent en panne totale (horloge simulée) : {clock['t']:.0f} s")
-print("   = (2 modèles x 15 s + attente 60 s + 2 x 15 s) x 2 fournisseurs")
-print(f"   soit {clock['t'] / 180:.1f} fois la durée totale d'un débat (180 s)")
-
-# Le vote n'est pas borné en temps : chaque IA a droit à 2 tentatives (engine/day.py:79).
-vote = 5 * 2 * clock["t"]
-print(f"Phase de vote, 5 IA en panne : 5 x 2 tentatives x {clock['t']:.0f} s = {vote:.0f} s ({vote / 60:.0f} min) de blocage")
+# 2. Une phase de vote : 5 IA, 2 tentatives chacune (engine/day.py, request_with_retry).
+clock.now = 0.0
+health = AIHealth()
+monitored = MonitoredClient(build_chain(), health, clock=clock)
+calls = 0
+for _ in range(5 * 2):
+    with suppress(LLMProviderError):
+        monitored.complete("system", "user")
+    calls += 1
+print(f"Phase de vote, 5 IA en panne : {clock.now:.0f} s pour {calls} tentatives "
+      f"(avant correction : 2100 s, soit 35 min)")
+print(f"   bandeau « IA injoignables » affiché : {health.down} ; "
+      f"disjoncteur ouvert pendant {AIHealth.COOLDOWN_S:.0f} s après 2 échecs consécutifs")

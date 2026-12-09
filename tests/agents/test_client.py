@@ -31,7 +31,7 @@ def test_complete_returns_assistant_text_on_success():
     client = OpenRouterClient(models=["m/free"], api_key="k", session=session)
     assert client.complete("sys", "user") == "salut"
     assert session.requests[0]["json"]["model"] == "m/free"
-    assert session.requests[0]["timeout"] == 15.0
+    assert session.requests[0]["timeout"] == 8.0  # PERF-01 : délai HTTP de 8 s
 
 def test_complete_tries_the_next_model_after_the_first_fails():
     session = FakeSession([FakeResponse(500, {}), ok_response("secours")])
@@ -291,3 +291,290 @@ def test_shipped_configuration_does_not_use_the_random_router():
                        if ":free" in line and not line.lstrip().startswith("#")]
         assert model_lines, name
         assert not any("openrouter/free" in line for line in model_lines), name
+
+
+# --- COUT-01 : budget de jetons par partie --------------------------------------
+
+from agents.client import (  # noqa: E402
+    DEFAULT_TOKEN_BUDGET,
+    BudgetedClient,
+    LLMProviderError,
+    TokenBudget,
+    TokenBudgetExceeded,
+)
+
+
+class CountingClient:
+    def __init__(self):
+        self.calls = 0
+
+    def complete(self, system_prompt, user_content):
+        self.calls += 1
+        return '{"message": null, "action": null}'
+
+
+def test_token_budget_counts_total_tokens():
+    budget = TokenBudget(limit=100)
+    budget.record({"prompt_tokens": 30, "completion_tokens": 10, "total_tokens": 40})
+    budget.record({"total_tokens": 25})
+    assert budget.used == 65
+    assert not budget.exhausted
+
+
+def test_token_budget_falls_back_to_prompt_plus_completion():
+    budget = TokenBudget(limit=100)
+    budget.record({"prompt_tokens": 30, "completion_tokens": 12})
+    assert budget.used == 42
+
+
+@pytest.mark.parametrize("usage", [None, "x", {"total_tokens": -5}, {"total_tokens": True}, {"total_tokens": 1.5}, {}])
+def test_token_budget_ignores_malformed_usage(usage):
+    budget = TokenBudget(limit=100)
+    budget.record(usage)
+    assert budget.used == 0
+
+
+def test_token_budget_is_exhausted_at_the_limit():
+    budget = TokenBudget(limit=50)
+    budget.record({"total_tokens": 50})
+    assert budget.exhausted
+
+
+def test_budgeted_client_forwards_calls_while_budget_remains():
+    inner = CountingClient()
+    client = BudgetedClient(inner, TokenBudget(limit=100))
+    client.complete("s", "u")
+    assert inner.calls == 1
+
+
+def test_budgeted_client_refuses_without_calling_the_provider_once_exhausted():
+    inner = CountingClient()
+    budget = TokenBudget(limit=10)
+    budget.record({"total_tokens": 10})
+    client = BudgetedClient(inner, budget)
+    with pytest.raises(TokenBudgetExceeded):
+        client.complete("s", "u")
+    assert inner.calls == 0
+
+
+def test_budget_exhaustion_is_not_reported_as_a_provider_outage():
+    # Sinon AIHealth compterait un échec et afficherait « IA injoignables ».
+    assert not issubclass(TokenBudgetExceeded, LLMProviderError)
+
+
+def test_default_budget_leaves_room_for_a_normal_game():
+    # Mesure du 9 déc. 2026 (cout_mesure_partie.py, 40 parties) : au plus ≈ 57 000
+    # jetons d'entrée et 36 appels par partie avec le débat plafonné.
+    assert DEFAULT_TOKEN_BUDGET >= 2 * 57_000
+
+
+# --- COUT-02 : réponses bornées ------------------------------------------------
+
+from agents.client import MAX_OUTPUT_TOKENS  # noqa: E402
+
+
+def _ok_body(content='{"message": null, "action": null}', finish_reason="stop", usage=None):
+    return {"choices": [{"message": {"content": content}, "finish_reason": finish_reason}],
+            "usage": usage or {"total_tokens": 10}}
+
+
+@pytest.mark.parametrize("model, effort", [
+    ("openai/gpt-oss-120b", "low"),
+    ("openai/gpt-oss-20b", "low"),
+    ("qwen/qwen3.8-27b", "none"),
+    ("qwen/qwen3-32b", "none"),
+])
+def test_groq_requests_cap_output_and_minimise_reasoning(model, effort):
+    session = FakeSession([FakeResponse(200, _ok_body())])
+    GroqClient(models=[model], api_key="k", session=session).complete("s", "u")
+    payload = session.requests[0]["json"]
+    assert payload["max_completion_tokens"] == MAX_OUTPUT_TOKENS
+    assert "max_tokens" not in payload  # déprécié chez Groq
+    assert payload["reasoning_effort"] == effort
+
+
+def test_groq_does_not_send_reasoning_effort_to_models_that_do_not_reason():
+    session = FakeSession([FakeResponse(200, _ok_body())])
+    GroqClient(models=["llama-3.3-70b-versatile"], api_key="k", session=session).complete("s", "u")
+    payload = session.requests[0]["json"]
+    assert payload["max_completion_tokens"] == MAX_OUTPUT_TOKENS
+    assert "reasoning_effort" not in payload
+
+
+def test_openrouter_requests_cap_output_and_disable_reasoning():
+    session = FakeSession([FakeResponse(200, _ok_body())])
+    OpenRouterClient(models=["google/gemma-4-31b-it:free"], api_key="k", session=session).complete("s", "u")
+    payload = session.requests[0]["json"]
+    assert payload["max_tokens"] == MAX_OUTPUT_TOKENS
+    assert payload["reasoning"] == {"effort": "none"}
+    assert payload["provider"] == {"data_collection": "deny"}  # préférence RGPD conservée
+
+
+def test_cut_off_answer_is_counted_but_the_next_model_answers():
+    seen_usage = []
+    session = FakeSession([
+        FakeResponse(200, _ok_body(content='{"message": "Je pense que', finish_reason="length",
+                                   usage={"total_tokens": 400})),
+        FakeResponse(200, _ok_body(content='{"message": "ok", "action": null}')),
+    ])
+    client = GroqClient(models=["openai/gpt-oss-20b", "qwen/qwen3.8-27b"], api_key="k",
+                        session=session, on_usage=seen_usage.append)
+    assert client.complete("s", "u") == '{"message": "ok", "action": null}'
+    assert [u["total_tokens"] for u in seen_usage] == [400, 10]  # les jetons perdus sont comptés
+
+
+def test_cut_off_answer_on_every_model_is_a_failure():
+    session = FakeSession([FakeResponse(200, _ok_body(content='{"mess', finish_reason="length"))])
+    with pytest.raises(GroqError):
+        GroqClient(models=["openai/gpt-oss-20b"], api_key="k", session=session).complete("s", "u")
+
+
+def test_cut_off_answer_is_shown_in_the_token_badge_and_logged(caplog):
+    calls = []
+    session = FakeSession([
+        FakeResponse(200, _ok_body(content='{"message": "Je', finish_reason="length",
+                                   usage={"completion_tokens": 400, "total_tokens": 1800})),
+        FakeResponse(200, _ok_body()),
+    ])
+    client = GroqClient(models=["openai/gpt-oss-20b", "qwen/qwen3.8-27b"], api_key="k", session=session,
+                        on_call=lambda model, usage: calls.append((model, usage["total_tokens"])))
+    with caplog.at_level("WARNING", logger="agents.client"):
+        client.complete("s", "u")
+    assert calls == [("openai/gpt-oss-20b", 1800), ("qwen/qwen3.8-27b", 10)]
+    assert len(caplog.records) == 1
+    assert "openai/gpt-oss-20b" in caplog.text and "400" in caplog.text
+
+
+# --- PERF-01 : échéance globale par tour d'IA -----------------------------------
+
+from agents.client import (  # noqa: E402
+    HTTP_TIMEOUT_S,
+    TURN_DEADLINE_S,
+    TurnDeadlineClient,
+)
+
+
+class SimClock:
+    def __init__(self):
+        self.now = 0.0
+
+    def __call__(self):
+        return self.now
+
+    def sleep(self, seconds):
+        self.now += seconds
+
+
+class OutageSession:
+    """Chaque requête consomme tout son délai puis échoue ; les modèles listés dans
+    `rate_limited` répondent 429 immédiatement avec l'attente demandée."""
+
+    def __init__(self, clock, rate_limited=None):
+        self.clock, self.rate_limited, self.timeouts = clock, rate_limited or {}, []
+
+    def post(self, url, json, headers, timeout):
+        self.timeouts.append(timeout)
+        if json["model"] in self.rate_limited:
+            return FakeResponse(429, {}, headers={"retry-after": str(self.rate_limited[json["model"]])})
+        self.clock.now += timeout
+        raise requests.Timeout("simulé")
+
+
+def _chain(clock, session):
+    kw = dict(api_key="k", session=session, sleep=clock.sleep, clock=clock)
+    groq = GroqClient(models=["qwen/qwen3.8-27b", "openai/gpt-oss-120b", "openai/gpt-oss-20b"], **kw)
+    openrouter = OpenRouterClient(models=["google/gemma-4-31b-it:free", "google/gemma-4-26b-a4b-it:free"], **kw)
+    return TurnDeadlineClient(FallbackClient([groq, openrouter], clock=clock), clock=clock)
+
+
+def test_a_total_outage_cannot_block_a_turn_beyond_the_deadline():
+    clock = SimClock()
+    session = OutageSession(clock, rate_limited={"qwen/qwen3.8-27b": 60, "google/gemma-4-31b-it:free": 60})
+    with pytest.raises(LLMProviderError):
+        _chain(clock, session).complete("s", "u")
+    assert clock.now <= TURN_DEADLINE_S  # avant PERF-01 : 210 s
+
+
+def test_each_request_is_limited_by_the_http_timeout_and_the_remaining_time():
+    clock = SimClock()
+    session = OutageSession(clock)
+    with pytest.raises(LLMProviderError):
+        _chain(clock, session).complete("s", "u")
+    assert session.timeouts == [HTTP_TIMEOUT_S, HTTP_TIMEOUT_S, TURN_DEADLINE_S - 2 * HTTP_TIMEOUT_S]
+    assert HTTP_TIMEOUT_S == 8.0 and TURN_DEADLINE_S == 20.0
+
+
+def test_rate_limit_wait_that_does_not_fit_is_skipped():
+    clock = SimClock()
+    session = FakeSession([FakeResponse(429, {}, headers={"retry-after": "30"})])
+    slept = []
+    client = GroqClient(models=["qwen/qwen3.8-27b"], api_key="k", session=session,
+                        sleep=slept.append, clock=clock)
+    with pytest.raises(GroqError):
+        client.complete("s", "u", deadline=clock() + TURN_DEADLINE_S)
+    assert slept == []  # on passe au fournisseur suivant au lieu d'attendre 30 s
+
+
+def test_short_rate_limit_wait_that_fits_is_kept():
+    # Intention d'origine conservée : quelques secondes de quota ne font pas passer le joueur.
+    clock = SimClock()
+    session = FakeSession([FakeResponse(429, {}, headers={"retry-after": "3"}),
+                           ok_response('{"message": null, "action": null}')])
+    client = GroqClient(models=["qwen/qwen3.8-27b"], api_key="k", session=session, sleep=clock.sleep, clock=clock)
+    assert client.complete("s", "u", deadline=clock() + TURN_DEADLINE_S) == '{"message": null, "action": null}'
+    assert clock.now == 3
+
+
+def test_fallback_does_not_start_a_provider_once_the_deadline_is_reached():
+    clock = SimClock()
+
+    class Slow:
+        def __init__(self):
+            self.calls = 0
+
+        def complete(self, system_prompt, user_content, deadline=None):
+            self.calls += 1
+            clock.now = deadline  # consomme tout le temps du tour
+            raise GroqError("trop lent")
+
+    first, second = Slow(), Slow()
+    with pytest.raises(LLMProviderError):
+        FallbackClient([first, second], clock=clock).complete("s", "u", deadline=clock() + TURN_DEADLINE_S)
+    assert (first.calls, second.calls) == (1, 0)
+
+
+# --- FON-05 : mode JSON demandé aux fournisseurs ---------------------------
+
+@pytest.mark.parametrize("client_cls", [GroqClient, OpenRouterClient])
+def test_requests_ask_for_json_mode(client_cls):
+    session = FakeSession([FakeResponse(200, _ok_body())])
+    client_cls(models=["m"], api_key="k", session=session).complete("s", "u")
+    assert session.requests[0]["json"]["response_format"] == {"type": "json_object"}
+
+
+def test_json_validation_refusal_is_logged_and_the_next_model_answers(caplog):
+    refused = FakeResponse(400, {"error": {"code": "json_validate_failed", "message": "Failed to generate JSON"}})
+    session = FakeSession([refused, FakeResponse(200, _ok_body())])
+    client = GroqClient(models=["m1", "m2"], api_key="k", session=session)
+    with caplog.at_level("WARNING", logger="agents.client"):
+        assert client.complete("s", "u") == '{"message": null, "action": null}'
+    assert "m1 n'a pas produit de JSON valide" in caplog.text
+
+
+# --- COUT-05 : aucun appel sans clé ------------------------------------------
+
+@pytest.mark.parametrize("client_cls", [GroqClient, OpenRouterClient])
+@pytest.mark.parametrize("key", [None, "", "   "])
+def test_client_without_key_fails_without_sending_anything(client_cls, key, monkeypatch):
+    monkeypatch.delenv(client_cls.API_KEY_ENV_VAR, raising=False)
+    session = FakeSession([])
+    client = client_cls(models=["m"], api_key=key, session=session)
+    assert not client.configured
+    with pytest.raises(client_cls.ERROR_CLS):
+        client.complete("s", "u")
+    assert session.requests == []
+
+
+def test_client_without_models_is_not_configured():
+    assert not GroqClient(models=[], api_key="k").configured
+    assert GroqClient(models=["m"], api_key=" k ").api_key == "k"

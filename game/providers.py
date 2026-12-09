@@ -15,11 +15,10 @@ import time
 import uuid
 
 from agents.moderation import is_blocked
-from engine.models import Phase
+from engine.models import MAX_MESSAGE_LEN, Phase
 
 logger = logging.getLogger(__name__)
 
-MAX_MESSAGE_LEN = 500
 # En dessous, un tour de parole ne laisserait pas le temps d'écrire (FON-04).
 MIN_HUMAN_TURN_S = 1.0
 BLOCKED_MESSAGE_ERROR = "Ce message ne respecte pas les règles d'usage du jeu : reformule-le sans propos haineux."
@@ -110,7 +109,11 @@ def _clean_message(payload: dict) -> str | None:
     text = payload.get("message")
     if not isinstance(text, str):
         return None
-    text = " ".join(text.split())[:MAX_MESSAGE_LEN]
+    from agents.schema import truncate_message
+
+    # Même règle que pour les IA (COUT-02) : la zone de saisie limite déjà à
+    # MAX_MESSAGE_LEN, cette coupe ne sert que de filet de sécurité.
+    text = truncate_message(" ".join(text.split()), MAX_MESSAGE_LEN)
     return text or None
 
 
@@ -201,12 +204,13 @@ class RouterProvider:
     """Aiguille les appels du moteur : joueur humain -> HumanProvider, sinon IA."""
 
     def __init__(self, engine, ai_provider, human: HumanProvider, stop: threading.Event, on_thinking=None,
-                 debate_time_left=None, on_turn=None):
+                 health: AIHealth | None = None, debate_time_left=None, on_turn=None):
         self.engine = engine
         self.ai = ai_provider
         self.human = human
         self.stop = stop
         self.on_thinking = on_thinking or (lambda name: None)
+        self.health = health
         # Secondes restantes du débat en cours (None si inconnu) : borne le tour humain (FON-04).
         self.debate_time_left = debate_time_left or (lambda: None)
         # Appelé au début de chaque tour : le moteur vient d'appliquer le tour précédent
@@ -234,6 +238,9 @@ class RouterProvider:
             finally:
                 if show_name:
                     self.on_thinking(None)
+                health = self.health
+                if health is not None and health.budget_exhausted and health.budget_exhausted_at is None:
+                    health.budget_exhausted_at = (context["cycle"], context["phase"])
 
         pending = describe_request(state, player, context)
         key = (state.cycle, context["phase"], tuple(context.get("legal_action_types") or []))
@@ -287,9 +294,12 @@ def describe_request(state, player, context: dict) -> dict:
             "kind": "vote", "allow_message": False,
             "prompt": "Le village doit voter. Qui éliminer ?", "targets": others,
         }
+    reply = state.debate_max_rounds and state.debate_round > state.debate_max_rounds
     return {
         "kind": "debate", "allow_message": True,
-        "prompt": "C'est ton tour de parler au village.", "targets": [],
+        "prompt": ("Droit de réponse : dernier mot avant le vote." if reply
+                   else "C'est ton tour de parler au village."),
+        "targets": [],
     }
 
 
@@ -304,9 +314,22 @@ class AIHealth:
     """
 
     THRESHOLD = 2  # échecs consécutifs avant d'alerter (un raté isolé ne compte pas)
+    # Disjoncteur (PERF-01) : une fois l'IA jugée injoignable, les appels échouent
+    # tout de suite pendant ce délai au lieu d'attendre chacun l'échéance du tour
+    # (20 s). Sans lui, un vote avec 5 IA en panne durait encore 5 × 2 × 20 s.
+    COOLDOWN_S = 30.0
 
     def __init__(self):
         self.consecutive_failures = 0
+        # Instant (horloge monotone) avant lequel aucun appel n'est tenté, ou None.
+        self.retry_at: float | None = None
+        # Budget de jetons de la partie épuisé (COUT-01). Ce n'est pas une panne :
+        # le joueur en est informé par un message dédié, pas par « IA injoignables ».
+        # Le budget ne se recharge pas : l'indicateur reste vrai jusqu'à la fin.
+        self.budget_exhausted = False
+        # (cycle, phase) du premier tour d'IA refusé, noté par RouterProvider : permet
+        # d'attendre le jour avant de l'afficher si c'est arrivé la nuit.
+        self.budget_exhausted_at: tuple[int, str] | None = None
 
     @property
     def down(self) -> bool:
@@ -315,28 +338,52 @@ class AIHealth:
 
 class MonitoredClient:
     """Enveloppe un client LLM (Groq avec repli OpenRouter, ou OpenRouter seul) et
-    alimente AIHealth ; même interface `complete`."""
+    alimente AIHealth ; même interface `complete`.
 
-    def __init__(self, client, health: AIHealth):
+    Fait aussi office de disjoncteur (PERF-01) : quand l'IA est jugée injoignable,
+    les appels suivants échouent immédiatement pendant AIHealth.COOLDOWN_S, puis
+    un appel d'essai est retenté ; un succès referme le disjoncteur."""
+
+    def __init__(self, client, health: AIHealth, clock=time.monotonic):
         self._client = client
         self._health = health
+        self._clock = clock
 
     def complete(self, system_prompt: str, user_content: str) -> str:
-        from agents.client import LLMProviderError
+        from agents.client import LLMProviderError, TokenBudgetExceeded
 
+        health = self._health
+        if health.retry_at is not None and self._clock() < health.retry_at:
+            raise LLMProviderError("IA injoignable : appel suspendu jusqu'au prochain essai")
         try:
             text = self._client.complete(system_prompt, user_content)
-        except LLMProviderError as exc:
-            was_down = self._health.down
-            self._health.consecutive_failures += 1
-            if self._health.down and not was_down:
-                # QUAL-01 : alerte côté serveur (type d'erreur seulement, jamais le prompt).
-                logger.error("IA injoignable : %d échecs consécutifs de tous les fournisseurs (%s)",
-                             self._health.consecutive_failures, type(exc).__name__)
+        except TokenBudgetExceeded as exc:
+            if not self._health.budget_exhausted:
+                # Signal pour l'exploitant : une partie qui atteint le budget est anormale.
+                logger.warning("Budget de jetons de la partie épuisé, les IA passent leur tour : %s", exc)
+            self._health.budget_exhausted = True
             raise
-        if self._health.down:
-            logger.warning("IA de nouveau joignable")
-        self._health.consecutive_failures = 0
+        except LLMProviderError as exc:
+            health.consecutive_failures += 1
+            if health.down:
+                # Journal pour l'exploitant (QUAL-01) : type d'erreur seulement, jamais le
+                # prompt. Une seule erreur à l'ouverture du disjoncteur ; un appel d'essai
+                # échoué, qui le réarme, n'est qu'un avertissement.
+                probe = health.retry_at is not None
+                health.retry_at = self._clock() + health.COOLDOWN_S
+                logger.log(
+                    logging.WARNING if probe else logging.ERROR,
+                    "%s : IA injoignable après %d échecs consécutifs de tous les fournisseurs (%s), "
+                    "appels suspendus pendant %.0f s",
+                    "Appel d'essai échoué" if probe else "Disjoncteur ouvert",
+                    health.consecutive_failures, type(exc).__name__, health.COOLDOWN_S,
+                )
+            raise
+        if health.retry_at is not None:
+            logger.warning("IA de nouveau joignable : disjoncteur refermé après %d échecs consécutifs",
+                           health.consecutive_failures)
+        health.consecutive_failures = 0
+        health.retry_at = None
         return text
 
 
@@ -355,27 +402,52 @@ class KillSwitchProvider:
 
 
 def build_ai_provider(state, fake: bool, fake_delay_s: float = 0.4, health: AIHealth | None = None,
-                      on_usage=None, on_call=None):
+                      on_usage=None, on_call=None, token_budget: int | None = None):
     """IA réelle (Groq, avec repli OpenRouter) ou scriptée, selon la configuration.
 
-    `on_usage` (optionnel) reçoit l'usage en jetons de chaque appel LLM réussi ;
+    `on_usage` (optionnel) reçoit l'usage en jetons de chaque appel LLM facturé ;
     `on_call` (optionnel) reçoit en plus le modèle réellement utilisé."""
     if fake:
         return FakeAIProvider(delay_s=fake_delay_s)
-    import os
-
-    from agents.client import FallbackClient, GroqClient, OpenRouterClient
+    from agents.client import (
+        DEFAULT_TOKEN_BUDGET,
+        BudgetedClient,
+        FallbackClient,
+        GroqClient,
+        OpenRouterClient,
+        TokenBudget,
+        TurnDeadlineClient,
+    )
     from agents.provider import AIActionProvider
 
+    # Budget de jetons propre à cette partie (COUT-01) : au-delà, les IA passent
+    # leur tour sans appeler le fournisseur (réglage AI_TOKEN_BUDGET, settings.py).
+    budget = TokenBudget(DEFAULT_TOKEN_BUDGET if token_budget is None else token_budget)
+
+    def record_usage(usage) -> None:
+        budget.record(usage)
+        if on_usage is not None:
+            on_usage(usage)
+
     # Groq d'abord (gratuit, modèles choisis), OpenRouter en secours une fois
-    # toute la liste GROQ_MODELS à quota. Sans clé Groq, OpenRouter seul.
-    client = OpenRouterClient(on_usage=on_usage, on_call=on_call)
-    if os.environ.get("GROQ_API_KEY"):
-        client = FallbackClient([GroqClient(on_usage=on_usage, on_call=on_call), client])
+    # toute la liste GROQ_MODELS à quota. Seuls les fournisseurs dont la clé est
+    # renseignée sont appelés (COUT-05) : un fournisseur sans clé refuserait chaque
+    # requête après un aller-retour réseau.
+    providers = [GroqClient(on_usage=record_usage, on_call=on_call),
+                 OpenRouterClient(on_usage=record_usage, on_call=on_call)]
+    configured = [c for c in providers if c.configured]
+    if not configured:
+        # Aucun fournisseur : chaque tour échoue aussitôt, sans requête, et le
+        # bandeau « IA injoignables » s'affiche. Signalé aussi par `manage.py check`.
+        logger.error("Aucune clé GROQ_API_KEY ni OPENROUTER_API_KEY : les IA ne peuvent pas jouer "
+                     "(FAKE_AI=1 pour une IA scriptée).")
+        configured = providers[:1]
+    client = configured[0] if len(configured) == 1 else FallbackClient(configured)
 
     ia = {pid: p for pid, p in state.players.items() if not p.is_human}
     provider = AIActionProvider(
-        MonitoredClient(client, health or AIHealth()),
+        # Ordre : disjoncteur → budget → échéance du tour → fournisseurs (PERF-01).
+        MonitoredClient(BudgetedClient(TurnDeadlineClient(client), budget), health or AIHealth()),
         {pid: p.pseudo for pid, p in ia.items()},
         {pid: p.role for pid, p in ia.items()},
         {pid: p.personality for pid, p in ia.items()},

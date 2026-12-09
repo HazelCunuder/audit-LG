@@ -470,6 +470,64 @@ class EventDrivenBroadcastTests(SimpleTestCase):
                           if t.name == "game-watch" and t.is_alive()])
 
 
+@override_settings(FAKE_AI=True, FAKE_AI_DELAY_S=0, PHASE_PAUSE_S=0, HUMAN_TIMEOUT_S=0.05, DEBATE_DURATION_S=5)
+class AIBudgetTests(SimpleTestCase):
+    """COUT-01 : le navigateur sait quand le budget de jetons de la partie est épuisé,
+    pour afficher le bandeau et le badge « Limite IA atteinte »."""
+
+    def setUp(self):
+        session.abandon()
+        session.reset()
+        session.start("owner", "Moi")
+
+    def tearDown(self):
+        session.abandon()
+
+    def test_budget_flag_is_false_in_a_new_game(self):
+        self.assertIs(session.snapshot()["ai_budget_exhausted"], False)
+
+    def _exhaust(self, cycle, phase):
+        session.ai_health.budget_exhausted = True
+        session.ai_health.budget_exhausted_at = (cycle, phase.value)
+
+    def test_budget_flag_is_published_once_exhausted_by_day(self):
+        session.engine.state.phase = Phase.JOUR_DEBAT
+        self._exhaust(1, Phase.JOUR_DEBAT)
+        self.assertIs(session.snapshot()["ai_budget_exhausted"], True)
+
+    def test_a_new_game_starts_with_a_fresh_budget_flag(self):
+        session.ai_health.budget_exhausted = True
+        session.abandon()
+        session.start("owner", "Moi")
+        self.assertIs(session.snapshot()["ai_budget_exhausted"], False)
+
+    def test_exhaustion_during_the_night_is_only_shown_at_daybreak(self):
+        # Sinon l'apparition du badge révélerait qu'une IA a joué cette nuit.
+        state = session.engine.state
+        state.cycle, state.phase = 2, Phase.NUIT_SORCIERE
+        self._exhaust(2, Phase.NUIT_SORCIERE)
+        self.assertIs(session.snapshot()["ai_budget_exhausted"], False)
+        state.phase = Phase.JOUR_DEBAT
+        self.assertIs(session.snapshot()["ai_budget_exhausted"], True)
+        state.cycle, state.phase = 3, Phase.NUIT_LOUPS  # une fois affiché, il reste affiché
+        self.assertIs(session.snapshot()["ai_budget_exhausted"], True)
+
+    def test_snapshot_has_no_side_effect_on_the_budget_flag(self):
+        state = session.engine.state
+        state.cycle, state.phase = 2, Phase.NUIT_LOUPS
+        self._exhaust(2, Phase.NUIT_LOUPS)
+        for _ in range(3):
+            self.assertIs(session.snapshot()["ai_budget_exhausted"], False)
+
+    def test_snapshot_exposes_the_debate_round(self):
+        state = session.engine.state
+        state.phase, state.debate_round, state.debate_max_rounds = Phase.JOUR_DEBAT, 2, 2
+        snap = session.snapshot()
+        self.assertEqual((snap["debate_round"], snap["debate_max_rounds"]), (2, 2))
+        state.phase = Phase.JOUR_VOTE
+        self.assertEqual(session.snapshot()["debate_round"], 0)
+
+
 @override_settings(FAKE_AI=True, FAKE_AI_DELAY_S=0, PHASE_PAUSE_S=0, HUMAN_TIMEOUT_S=5, DEBATE_DURATION_S=5,
                    IDLE_ABANDON_S=30)
 class SingleGameLoopTests(SimpleTestCase):

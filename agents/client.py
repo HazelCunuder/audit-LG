@@ -196,7 +196,9 @@ class OpenRouterClient(_ChatCompletionClient):
     - `data_collection: deny` demande à OpenRouter de n'utiliser que des
       hébergeurs qui ne conservent pas et n'entraînent pas sur les requêtes.
       Un modèle gratuit sans hébergeur compatible échoue alors, et le client
-      passe au modèle suivant."""
+      passe au modèle suivant.
+    Choix validé par le studio le 2026-12-09 : maîtrise des destinataires
+    plutôt que nombre maximal de modèles gratuits."""
 
     URL = OPENROUTER_URL
     MODELS_ENV_VAR = "OPENROUTER_MODELS"

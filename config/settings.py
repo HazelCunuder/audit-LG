@@ -167,7 +167,7 @@ LEGAL_PUBLISHER = os.environ.get("LEGAL_PUBLISHER", "Studio Lanterne")
 LEGAL_PUBLISHER_ADDRESS = os.environ.get("LEGAL_PUBLISHER_ADDRESS", "")
 LEGAL_PUBLICATION_DIRECTOR = os.environ.get("LEGAL_PUBLICATION_DIRECTOR", "")
 # Âge minimum pour jouer (RGPD art. 8 ; 15 ans en France), affiché sur
-# l'accueil et la page de confidentialité. À confirmer par le studio.
+# l'accueil et la page de confidentialité. Validé par le studio le 2026-12-09.
 MINIMUM_AGE = int(os.environ.get("MINIMUM_AGE", "15"))
 FAKE_AI = os.environ.get("FAKE_AI", "0") == "1"
 FAKE_AI_DELAY_S = float(os.environ.get("FAKE_AI_DELAY_S", "0.4"))

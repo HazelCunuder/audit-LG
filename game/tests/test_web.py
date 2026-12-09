@@ -88,6 +88,10 @@ class ViewTests(SimpleTestCase):
 
 @override_settings(**FAST)
 class WebSocketTests(SimpleTestCase):
+    # Channels recycle les connexions à la base (close_old_connections) à la fin d'un
+    # consumer : pytest-django l'interdit dans un SimpleTestCase sans cette déclaration.
+    databases = {"default"}
+
     def setUp(self):
         session.abandon()
         session.reset()
@@ -105,6 +109,10 @@ class WebSocketTests(SimpleTestCase):
         connected, _ = await comm.connect()
         self.assertFalse(connected)
 
+    # Débat d'une seconde : une partie peut durer jusqu'à 10 manches, et avec le
+    # débat de 5 s du reste de la classe elle dépassait parfois l'échéance du
+    # test sur une machine chargée (échec intermittent relevé par l'audit, QUAL-03).
+    @override_settings(DEBATE_DURATION_S=1)
     async def test_owner_receives_state_and_can_answer(self):
         from asgiref.sync import sync_to_async
 
@@ -120,7 +128,7 @@ class WebSocketTests(SimpleTestCase):
 
         # Réponds à chaque demande de l'humain jusqu'à la fin de partie.
         answered = 0
-        deadline = time.monotonic() + 30
+        deadline = time.monotonic() + 60
         while time.monotonic() < deadline:
             msg = await comm.receive_json_from(timeout=15)
             payload = msg["payload"]

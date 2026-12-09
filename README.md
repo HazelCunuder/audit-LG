@@ -86,9 +86,11 @@ Sur Render (pas de shell sur l'offre gratuite), renseigner `DJANGO_SUPERUSER_USE
 ## Tests
 
 ```bash
-pytest                      # moteur + agents
-python manage.py test game monitoring  # front + suivi des coûts
+pip install -r requirements-dev.txt
+pytest                      # toute la suite : moteur, agents, front et suivi des coûts
 ```
+
+`pytest` lance les 259 tests (`tests/`, `game/tests/`, `monitoring/tests/`) grâce à `pytest-django`.
 
 ## Déploiement
 

@@ -10,7 +10,37 @@ document de design).
 
 from __future__ import annotations
 
-from engine.models import GameState, Player, Role
+from engine.models import GameState, Phase, Player, Role
+
+
+# Fenêtre d'historique (COUT-03) : nombre de jours dont les discussions sont
+# transmises en entier (le jour en cours et la veille).
+HISTORY_DAYS = 2
+OLDER_DISCUSSIONS_NOTE = (
+    "Les discussions des jours plus anciens ne sont plus reprises : "
+    "seuls les faits (morts, rôles révélés, votes) sont gardés."
+)
+
+
+def visible_main_log(state: GameState) -> list[dict]:
+    """Le salon principal tel qu'envoyé à une IA (COUT-03).
+
+    Les annonces du moteur (morts, rôles, votes, éliminations) sont toujours
+    gardées : elles forment le résumé des jours passés, sans appel au LLM. Les
+    messages des joueurs ne le sont que depuis le début de la veille. Sans
+    cette fenêtre, chaque appel renvoyait toute la partie : environ 530 jetons
+    de plus par jour de débat.
+    """
+    log = state.main_room_log
+    starts = state.day_log_starts
+    if len(starts) < HISTORY_DAYS:
+        return list(log)
+    cutoff = starts[-HISTORY_DAYS]
+    older = log[:cutoff]
+    facts = [entry for entry in older if entry.get("author") is None]
+    if len(facts) == len(older):
+        return list(log)  # rien n'a été retiré
+    return facts + [{"author": None, "text": OLDER_DISCUSSIONS_NOTE}] + list(log[cutoff:])
 
 
 def build_context(
@@ -39,9 +69,17 @@ def build_context(
             {"id": p.id, "pseudo": p.pseudo, "role": p.role.value}
             for p in state.players.values() if not p.alive
         ],
-        "main_room_log": state.main_room_log,
-        # Seuls les loups voient leur salon privé.
-        "wolf_room_log": state.wolf_room_log if is_wolf else None,
+        "main_room_log": visible_main_log(state),
+        # Seuls les loups voient leur salon privé, et seulement la nuit où ils s'y
+        # concertent (FON-02). Le jour, un loup IA n'avait qu'une consigne pour ne
+        # pas le recopier dans le débat public ; il ne reçoit plus qu'un résumé
+        # factuel de ses nuits (my_night_actions : les cibles désignées).
+        # La nuit, seulement la concertation en cours : les nuits passées sont déjà
+        # résumées dans my_night_actions (COUT-03).
+        "wolf_room_log": (
+            state.wolf_room_log[state.wolf_night_log_start:]
+            if is_wolf and state.phase == Phase.NUIT_LOUPS else None
+        ),
         "legal_action_types": legal_action_types,
         # Ses propres actions de nuit secrètes (potions) : sans elles, une
         # sorcière qui avait sauvé quelqu'un lisait « Personne n'est mort »

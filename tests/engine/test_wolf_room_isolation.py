@@ -61,3 +61,48 @@ def test_wolves_do_receive_the_wolf_room():
         for player_id, context in provider.contexts
         if engine.state.get(player_id).role == Role.LOUP
     )
+
+
+# --- FON-02 : le salon des loups seulement pendant la nuit des loups -----------
+
+def test_wolf_room_is_only_in_the_wolf_context_during_the_wolf_night():
+    import random as _random
+
+    from engine.context import build_context as _build
+    from engine.models import Phase as _Phase
+    from engine.models import Role as _Role
+    from engine.roster import new_game as _new_game
+
+    state = _new_game("Camille", rng=_random.Random(1))
+    state.wolf_room_log.append({"author": None, "text": "🌙 Nuit 1"})
+    wolf = next(p for p in state.players.values() if p.role == _Role.LOUP)
+    expected = {
+        _Phase.NUIT_LOUPS: True,
+        _Phase.NUIT_SORCIERE: False,
+        _Phase.JOUR_DEBAT: False,
+        _Phase.JOUR_VOTE: False,
+    }
+    for phase, visible in expected.items():
+        state.phase = phase
+        assert (_build(state, wolf, [])["wolf_room_log"] is not None) is visible, phase
+
+
+def test_each_living_wolf_keeps_the_night_target_for_the_day():
+    import random as _random
+
+    from engine.engine import GameEngine
+    from engine.models import Role as _Role
+
+    class Silent:
+        def get_action(self, player_id, context):
+            return None
+
+    engine = GameEngine(rng=_random.Random(2))
+    state = engine.start("Camille", _Role.VILLAGEOIS)
+    engine.run_night_cycle(Silent())
+    target = state.last_wolf_target
+    for wolf in state.wolves():
+        assert state.night_actions[wolf.id] == [{"cycle": 1, "type": "night_kill_target", "target": target}]
+    for player in state.players.values():
+        if player.role != _Role.LOUP:
+            assert all(a["type"] != "night_kill_target" for a in state.night_actions.get(player.id, []))

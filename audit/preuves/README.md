@@ -52,7 +52,7 @@ python audit/preuves/scripts/qual08_selecteur_role.py              # capture qua
 | `sec04_pseudos_reserves.py` | SEC-04 | Pseudos « Narrateur. », cyrillique, « ia_2 » acceptés ; rendu dans le prompt |
 | `sec05_compte_admin.py` | SEC-05 | Mot de passe admin « 1 » accepté ; aucune limite de tentatives |
 | `sec08_trames_websocket.py` | SEC-08 | Trames mal formées qui font planter la connexion ; origine étrangère refusée |
-| `perf01_latence_pire_cas.py` | PERF-01 | 240 s pour un tour d'IA, 2 400 s pour un vote (horloge simulée) |
+| `perf01_latence_pire_cas.py` | PERF-01 | Pire durée d'un tour d'IA et d'une phase de vote quand les fournisseurs sont en panne, avec la chaîne de production (horloge simulée). Avant correction : 210 s et 35 min ; après : 20 s et 40 s |
 | `cout01_debat_sans_plafond.py` | COUT-01 | 301 appels pour un débat de 180 s quand l'humain est mort |
 | `cout_mesure_partie.py [parties] [latence]` | COUT-01, COUT-03 | Mesure de référence avant/après : appels et jetons par partie et par manche |
 | `agents_sorties_non_controlees.py` | COUT-02, FON-02, FON-03, FON-05, IA-01 | Messages des agents non contrôlés et sans limite, analyse JSON stricte, vote sans relance |
@@ -63,6 +63,9 @@ python audit/preuves/scripts/qual08_selecteur_role.py              # capture qua
 | `qual03_tests_mutation.py` | QUAL-03, FON-01 | Bugs volontaires injectés dans une copie du code : lesquels les tests détectent-ils ? |
 | `qual08_selecteur_role.py` | QUAL-08 | Libellés du sélecteur de rôle qui débordent selon la largeur |
 | `llm_reel_injection_ai_act.py` | AI Act, FON-02 | Injection de prompt résistée, IA qui reconnaît sa nature (2 appels réels) |
+| `cout02_sortie_reelle.py [--openrouter]` | COUT-02 | Jetons produits par chaque modèle configuré pour un même tour de débat, raisonnement compris (1 appel réel par modèle) |
+| `cout03_taille_prompt.py` | COUT-03 | Taille du prompt système par rôle et personnalité, et taille de l'historique envoyé à une IA jour après jour sur une partie longue de 8 jours (aucun appel réseau) |
+| `fon09_regles_revelation.py` | FON-09 | Pour chacune des 15 combinaisons rôle × personnalité, le prompt réel contient-il à la fois une permission et une interdiction de révéler son rôle ? (aucun appel réseau) |
 
 Dans `scripts/`, `_commun.py` initialise Django pour les scripts et `run_all.sh` les enchaîne.
 

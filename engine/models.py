@@ -4,6 +4,11 @@ from dataclasses import dataclass, field
 from enum import Enum
 
 
+# Longueur maximale d'un message dans le chat, humain comme IA (COUT-02) :
+# au-delà, le message gonfle l'affichage et le coût de tous les appels suivants.
+MAX_MESSAGE_LEN = 500
+
+
 class Role(str, Enum):
     LOUP = "loup"
     SORCIERE = "sorciere"
@@ -61,6 +66,15 @@ class GameState:
     # Actions de nuit secrètes, par joueur : {"cycle", "type", "target"}.
     # Seul leur auteur les retrouve dans son contexte (FON-08).
     night_actions: dict[str, list[dict]] = field(default_factory=dict)
+    # Débat en cours (COUT-01) : numéro du tour de parole (0 hors débat) et nombre
+    # de tours prévus ; un numéro supérieur au maximum désigne le droit de réponse
+    # de l'humain. Sert à l'affichage (« tour 1/2 ») et à la consigne du joueur.
+    debate_round: int = 0
+    debate_max_rounds: int = 0
+    # Fenêtre d'historique (COUT-03) : position, dans main_room_log, de chaque
+    # lever du jour, et dans wolf_room_log, du début de la nuit des loups en cours.
+    day_log_starts: list[int] = field(default_factory=list)
+    wolf_night_log_start: int = 0
 
     def record_night_action(self, player_id: str, action_type: str, target: str) -> None:
         self.night_actions.setdefault(player_id, []).append(

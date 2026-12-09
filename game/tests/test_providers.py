@@ -1,10 +1,11 @@
+import os
 import random
 import threading
 import time
 
 from django.test import SimpleTestCase
 
-from agents.client import FallbackClient, GroqClient, OpenRouterClient
+from agents.client import FallbackClient, GroqClient, LLMProviderError, OpenRouterClient
 from engine.engine import GameEngine
 from engine.models import Role
 from game.providers import HumanProvider, RouterProvider, build_ai_provider, build_response
@@ -54,6 +55,13 @@ class BuildResponseTests(SimpleTestCase):
         self.assertTrue(resp["message"].startswith("salut à tous"))
         self.assertLessEqual(len(resp["message"]), 500)
         self.assertIsNone(resp["action"])
+
+    def test_human_message_is_cut_like_an_ai_message(self):
+        # COUT-02 : même règle pour tous les joueurs, coupe à la dernière phrase complète.
+        pending = {"kind": "debate", "allow_message": True, "targets": []}
+        resp, _ = build_response(pending, {"message": "Benji ment depuis le début. " * 30})
+        self.assertLessEqual(len(resp["message"]), 500)
+        self.assertTrue(resp["message"].endswith("depuis le début."))
 
     def test_debate_empty_message_is_a_pass(self):
         pending = {"kind": "debate", "allow_message": True, "targets": []}
@@ -233,8 +241,9 @@ class AIHealthTests(SimpleTestCase):
         from agents.client import OpenRouterError
         from game.providers import AIHealth, MonitoredClient
 
+        now = [0.0]
         health, client = AIHealth(), self._Client(fail=True)
-        monitored = MonitoredClient(client, health)
+        monitored = MonitoredClient(client, health, clock=lambda: now[0])
         with self.assertRaises(OpenRouterError):
             monitored.complete("s", "u")
         self.assertFalse(health.down)  # un seul échec : pas d'alerte
@@ -242,43 +251,307 @@ class AIHealthTests(SimpleTestCase):
             monitored.complete("s", "u")
         self.assertTrue(health.down)
         client.fail = False
+        now[0] += AIHealth.COOLDOWN_S  # PERF-01 : nouvel essai après le délai du disjoncteur
         self.assertEqual(monitored.complete("s", "u"), "{}")
         self.assertFalse(health.down)  # un succès remet à zéro
 
 
+class CircuitBreakerTests(SimpleTestCase):
+    """PERF-01 : une fois l'IA jugée injoignable, les appels échouent tout de suite
+    pendant AIHealth.COOLDOWN_S au lieu d'attendre chacun l'échéance du tour."""
+
+    class _Counting:
+        def __init__(self, fail=True):
+            self.fail, self.calls = fail, 0
+
+        def complete(self, system_prompt, user_content):
+            from agents.client import GroqError
+            self.calls += 1
+            if self.fail:
+                raise GroqError("panne")
+            return "{}"
+
+    def _monitored(self):
+        from game.providers import AIHealth, MonitoredClient
+        now = [0.0]
+        health, inner = AIHealth(), self._Counting()
+        return MonitoredClient(inner, health, clock=lambda: now[0]), health, inner, now
+
+    def _fail(self, monitored, times):
+        from agents.client import LLMProviderError
+        for _ in range(times):
+            with self.assertRaises(LLMProviderError):
+                monitored.complete("s", "u")
+
+    def test_calls_fail_fast_while_the_breaker_is_open(self):
+        monitored, health, inner, now = self._monitored()
+        self._fail(monitored, 2)
+        self.assertTrue(health.down)
+        self._fail(monitored, 8)  # 5 IA x 2 tentatives de vote, par exemple
+        self.assertEqual(inner.calls, 2)  # aucun appel réseau pendant le délai
+
+    def test_a_probe_call_is_made_after_the_cooldown(self):
+        from game.providers import AIHealth
+        monitored, health, inner, now = self._monitored()
+        self._fail(monitored, 2)
+        now[0] += AIHealth.COOLDOWN_S
+        inner.fail = False
+        self.assertEqual(monitored.complete("s", "u"), "{}")
+        self.assertFalse(health.down)
+        self.assertIsNone(health.retry_at)
+
+    def test_a_failed_probe_rearms_the_breaker(self):
+        from game.providers import AIHealth
+        monitored, health, inner, now = self._monitored()
+        self._fail(monitored, 2)
+        now[0] += AIHealth.COOLDOWN_S
+        self._fail(monitored, 1)  # appel d'essai, toujours en panne
+        self._fail(monitored, 3)
+        self.assertEqual(inner.calls, 3)
+        self.assertEqual(health.retry_at, now[0] + AIHealth.COOLDOWN_S)
+
+    def test_breaker_transitions_are_logged_once_each(self):
+        from game.providers import AIHealth
+        monitored, health, inner, now = self._monitored()
+        with self.assertLogs("game.providers", level="INFO") as logs:
+            self._fail(monitored, 2)  # ouverture
+            self._fail(monitored, 5)  # échecs immédiats : pas de nouveau journal
+            now[0] += AIHealth.COOLDOWN_S
+            self._fail(monitored, 1)  # appel d'essai échoué
+            now[0] += AIHealth.COOLDOWN_S
+            inner.fail = False
+            monitored.complete("s", "u")  # fermeture
+        messages = [(r.levelname, r.getMessage().split(" :")[0]) for r in logs.records]
+        self.assertEqual(messages, [
+            ("ERROR", "Disjoncteur ouvert"),  # alerte de l'exploitant (QUAL-01)
+            ("WARNING", "Appel d'essai échoué"),
+            ("WARNING", "IA de nouveau joignable"),
+        ])
+
+    def test_a_single_failure_is_not_logged(self):
+        monitored, health, inner, now = self._monitored()
+        with self.assertNoLogs("game.providers", level="INFO"):
+            self._fail(monitored, 1)
+
+    def test_budget_exhaustion_does_not_trip_the_breaker(self):
+        from agents.client import BudgetedClient, TokenBudget, TokenBudgetExceeded
+        from game.providers import AIHealth, MonitoredClient
+        budget = TokenBudget(limit=1)
+        budget.record({"total_tokens": 1})
+        health = AIHealth()
+        monitored = MonitoredClient(BudgetedClient(self._Counting(fail=False), budget), health)
+        for _ in range(3):
+            with self.assertRaises(TokenBudgetExceeded):
+                monitored.complete("s", "u")
+        self.assertIsNone(health.retry_at)
+        self.assertFalse(health.down)
+
+    def test_production_chain_has_a_turn_deadline(self):
+        from agents.client import TURN_DEADLINE_S, TurnDeadlineClient
+        engine = GameEngine(rng=random.Random(1))
+        engine.start("Umberto")
+        deadline = build_ai_provider(engine.state, fake=False)._client._client._client
+        self.assertIsInstance(deadline, TurnDeadlineClient)
+        self.assertEqual(deadline.seconds, TURN_DEADLINE_S)
+
+
 class BuildAIProviderTests(SimpleTestCase):
-    """Avec une clé Groq, Groq passe en premier et OpenRouter sert de secours ;
-    sans clé Groq, OpenRouter seul (inutile de tenter Groq à chaque appel)."""
+    """Groq en premier, OpenRouter en secours ; seuls les fournisseurs dont la clé
+    est renseignée sont appelés (COUT-05)."""
 
     def _state(self):
         engine = GameEngine(rng=random.Random(1))
         engine.start("Umberto")
         return engine.state
 
-    def test_no_groq_key_uses_a_plain_openrouter_client(self):
-        import os
-        old = os.environ.pop("GROQ_API_KEY", None)
-        try:
+    def _chain(self, groq="", openrouter=""):
+        from unittest import mock
+        with mock.patch.dict(os.environ, {"GROQ_API_KEY": groq, "OPENROUTER_API_KEY": openrouter}):
             provider = build_ai_provider(self._state(), fake=False)
-            self.assertIsInstance(provider._client._client, OpenRouterClient)
-        finally:
-            if old is not None:
-                os.environ["GROQ_API_KEY"] = old
+        return provider._client._client._client._client  # Monitored → Budgeted → Deadline → fournisseurs
 
-    def test_groq_key_configured_puts_groq_first_and_openrouter_as_fallback(self):
-        import os
-        old = os.environ.get("GROQ_API_KEY")
-        os.environ["GROQ_API_KEY"] = "k"
-        try:
-            provider = build_ai_provider(self._state(), fake=False)
-            self.assertIsInstance(provider._client._client, FallbackClient)
-            self.assertIsInstance(provider._client._client.clients[0], GroqClient)
-            self.assertIsInstance(provider._client._client.clients[1], OpenRouterClient)
-        finally:
-            if old is None:
-                os.environ.pop("GROQ_API_KEY", None)
-            else:
-                os.environ["GROQ_API_KEY"] = old
+    def test_both_keys_put_groq_first_and_openrouter_as_fallback(self):
+        chain = self._chain(groq="g", openrouter="o")
+        self.assertIsInstance(chain, FallbackClient)
+        self.assertIsInstance(chain.clients[0], GroqClient)
+        self.assertIsInstance(chain.clients[1], OpenRouterClient)
+
+    def test_groq_key_only_never_falls_back_to_a_keyless_openrouter(self):
+        self.assertIsInstance(self._chain(groq="g"), GroqClient)
+
+    def test_openrouter_key_only_uses_openrouter_alone(self):
+        self.assertIsInstance(self._chain(openrouter="o"), OpenRouterClient)
+
+    def test_blank_key_counts_as_missing(self):
+        # « OPENROUTER_API_KEY= » tel que dans .env.example.
+        self.assertIsInstance(self._chain(groq="g", openrouter="   "), GroqClient)
+
+    def test_no_key_at_all_fails_each_turn_without_any_request(self):
+        sent = []
+
+        class NoNetwork:
+            def post(self, *args, **kwargs):
+                sent.append(args)
+                raise AssertionError("aucune requête ne doit partir sans clé")
+
+        with self.assertLogs("game.providers", level="ERROR") as logs:
+            chain = self._chain()
+        self.assertIn("Aucune clé GROQ_API_KEY ni OPENROUTER_API_KEY", logs.output[0])
+        chain.session = NoNetwork()
+        with self.assertRaises(LLMProviderError):
+            chain.complete("s", "u")
+        self.assertEqual(sent, [])
+
+
+class AIProviderKeysCheckTests(SimpleTestCase):
+    """COUT-05 : l'absence de toute clé est signalée au démarrage en développement,
+    et fait échouer le build de production."""
+
+    def _ids(self, check, groq="", openrouter="", fake=False, debug=False):
+        from unittest import mock
+        with mock.patch.dict(os.environ, {"GROQ_API_KEY": groq, "OPENROUTER_API_KEY": openrouter}), \
+                self.settings(FAKE_AI=fake, DEBUG=debug):
+            return [message.id for message in check(None)]
+
+    def test_development_warns_when_no_provider_key_is_set(self):
+        from game.checks import ai_provider_keys_check
+        self.assertEqual(self._ids(ai_provider_keys_check, debug=True), ["game.W001"])
+        # Hors DEBUG (tests, CI) : pas d'avertissement, le contrôle de déploiement prend le relais.
+        self.assertEqual(self._ids(ai_provider_keys_check, debug=False), [])
+
+    def test_deploy_fails_when_no_provider_key_is_set(self):
+        from game.checks import ai_provider_keys_deploy_check
+        self.assertEqual(self._ids(ai_provider_keys_deploy_check), ["game.E002"])
+
+    def test_silent_with_one_key_or_with_the_scripted_ai(self):
+        from game.checks import ai_provider_keys_check, ai_provider_keys_deploy_check
+        for check in (ai_provider_keys_check, ai_provider_keys_deploy_check):
+            self.assertEqual(self._ids(check, groq="g", debug=True), [])
+            self.assertEqual(self._ids(check, openrouter="o", debug=True), [])
+            self.assertEqual(self._ids(check, fake=True, debug=True), [])
+
+
+class TokenBudgetWiringTests(SimpleTestCase):
+    """COUT-01 : chaque partie a son budget de jetons ; une fois épuisé, les IA
+    passent leur tour sans appel réseau, sans allumer « IA injoignables », et
+    l'exploitant en est averti une fois dans les journaux."""
+
+    def _state(self):
+        engine = GameEngine(rng=random.Random(1))
+        engine.start("Umberto")
+        return engine.state
+
+    def _exhausted_provider(self, state, health):
+        provider = build_ai_provider(state, fake=False, health=health, token_budget=100)
+        budgeted = provider._client._client
+
+        class MustNotBeCalled:
+            def complete(self, system_prompt, user_content):
+                raise AssertionError("aucun appel ne doit partir une fois le budget épuisé")
+
+        budgeted._client = MustNotBeCalled()
+        budgeted.budget.record({"total_tokens": 100})
+        return provider
+
+    def test_budget_is_given_by_the_caller(self):
+        from agents.client import BudgetedClient
+        provider = build_ai_provider(self._state(), fake=False, token_budget=1234)
+        self.assertIsInstance(provider._client._client, BudgetedClient)
+        self.assertEqual(provider._client._client.budget.limit, 1234)
+
+    def test_default_budget_when_none_is_given(self):
+        from agents.client import DEFAULT_TOKEN_BUDGET
+        provider = build_ai_provider(self._state(), fake=False)
+        self.assertEqual(provider._client._client.budget.limit, DEFAULT_TOKEN_BUDGET)
+
+    def test_each_game_gets_its_own_budget(self):
+        first = build_ai_provider(self._state(), fake=False)._client._client.budget
+        second = build_ai_provider(self._state(), fake=False)._client._client.budget
+        self.assertIsNot(first, second)
+
+    def test_exhausted_budget_makes_ai_pass_without_calling_the_provider_nor_alerting(self):
+        from engine.context import build_context
+        from game.providers import AIHealth
+        health = AIHealth()
+        state = self._state()
+        provider = self._exhausted_provider(state, health)
+        ai_id = next(pid for pid, p in state.players.items() if not p.is_human)
+        for _ in range(3):
+            self.assertIsNone(provider.get_action(ai_id, build_context(state, state.get(ai_id), [])))
+        self.assertFalse(health.down)
+        self.assertTrue(health.budget_exhausted)
+        self.assertEqual(health.consecutive_failures, 0)
+
+    def test_monitored_client_flags_and_logs_budget_exhaustion_once(self):
+        from agents.client import BudgetedClient, TokenBudget, TokenBudgetExceeded
+        from game.providers import AIHealth, MonitoredClient
+
+        class Ok:
+            def complete(self, system_prompt, user_content):
+                return "{}"
+
+        health = AIHealth()
+        budget = TokenBudget(limit=10)
+        client = MonitoredClient(BudgetedClient(Ok(), budget), health)
+        client.complete("s", "u")
+        self.assertFalse(health.budget_exhausted)
+        budget.record({"total_tokens": 10})
+        with self.assertLogs("game.providers", level="WARNING") as logs:
+            for _ in range(3):
+                with self.assertRaises(TokenBudgetExceeded):
+                    client.complete("s", "u")
+        self.assertEqual(len(logs.records), 1)
+        self.assertIn("10 jetons", logs.output[0])
+        self.assertTrue(health.budget_exhausted)
+        self.assertFalse(health.down)
+
+    def test_usage_reported_by_the_api_feeds_both_the_budget_and_the_cost_tracker(self):
+        seen = []
+        provider = build_ai_provider(self._state(), fake=False, on_usage=seen.append)
+        budgeted = provider._client._client
+        chain = budgeted._client._client  # sous l'échéance du tour (PERF-01)
+        openrouter = chain if not hasattr(chain, "clients") else chain.clients[-1]
+        openrouter.on_usage({"prompt_tokens": 30, "completion_tokens": 12, "total_tokens": 42})
+        self.assertEqual(budgeted.budget.used, 42)
+        self.assertEqual(seen, [{"prompt_tokens": 30, "completion_tokens": 12, "total_tokens": 42}])
+
+    def test_router_records_when_the_budget_ran_out(self):
+        from engine.context import build_context
+        from engine.models import Phase
+        from game.providers import AIHealth
+        engine = GameEngine(rng=random.Random(1))
+        engine.start("Umberto")
+        state = engine.state
+        health = AIHealth()
+        ai = self._exhausted_provider(state, health)
+        router = RouterProvider(engine, ai, HumanProvider(1), threading.Event(), health=health)
+        witch_like = next(pid for pid, p in state.players.items() if not p.is_human)
+        state.phase, state.cycle = Phase.NUIT_SORCIERE, 2
+        router.get_action(witch_like, build_context(state, state.get(witch_like), []))
+        self.assertEqual(health.budget_exhausted_at, (2, "nuit_sorciere"))
+        state.phase, state.cycle = Phase.JOUR_DEBAT, 2
+        router.get_action(witch_like, build_context(state, state.get(witch_like), []))
+        self.assertEqual(health.budget_exhausted_at, (2, "nuit_sorciere"))  # premier refus seulement
+
+
+class DebateReplyPromptTests(SimpleTestCase):
+    """COUT-01 : le dernier tour de l'humain est présenté comme un droit de réponse."""
+
+    def _prompt(self, debate_round, max_rounds):
+        from engine.context import build_context
+        from engine.models import Phase
+        from game.providers import describe_request
+        engine = GameEngine(rng=random.Random(1))
+        state = engine.start("Umberto")
+        state.phase, state.debate_round, state.debate_max_rounds = Phase.JOUR_DEBAT, debate_round, max_rounds
+        human = state.get("human")
+        return describe_request(state, human, build_context(state, human, []))["prompt"]
+
+    def test_regular_turn(self):
+        self.assertEqual(self._prompt(1, 2), "C'est ton tour de parler au village.")
+
+    def test_right_of_reply(self):
+        self.assertEqual(self._prompt(3, 2), "Droit de réponse : dernier mot avant le vote.")
 
 
 class AIHealthWithFallbackTests(SimpleTestCase):
@@ -371,12 +644,15 @@ class AIDownAlertTests(SimpleTestCase):
                 return "{}"
 
         inner, health = Flaky(), AIHealth()
-        client = MonitoredClient(inner, health)
+        now = [0.0]
+        client = MonitoredClient(inner, health, clock=lambda: now[0])
         with self.assertLogs("game.providers", "WARNING") as logs:
             for _ in range(4):
                 with self.assertRaises(LLMProviderError):
                     client.complete("prompt système secret", "message du joueur")
             inner.fail = False
+            # Disjoncteur ouvert (PERF-01) : l'IA n'est rappelée qu'après le délai d'attente.
+            now[0] += AIHealth.COOLDOWN_S
             client.complete("prompt système secret", "message du joueur")
         errors = [line for line in logs.output if line.startswith("ERROR")]
         self.assertEqual(len(errors), 1)  # une alerte au passage à « injoignable », pas à chaque échec

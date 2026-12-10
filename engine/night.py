@@ -110,7 +110,7 @@ def resolve_wolf_phase(
 
         for wolf in wolves:
             if blind and not wolf.is_human:
-                response = _blind_ally_response(
+                response: dict | None = _blind_ally_response(
                     state, wolf, human_wolves, round_proposals, last_proposal, alive_non_wolf_ids, rng
                 )
             else:
@@ -124,17 +124,17 @@ def resolve_wolf_phase(
             if message:
                 state.wolf_room_log.append({"author": wolf.id, "text": message})
 
-            target = validated_target(state, wolf.id, response, ActionType.NIGHT_KILL_TARGET)
-            if target is not None:
+            proposal = validated_target(state, wolf.id, response, ActionType.NIGHT_KILL_TARGET)
+            if proposal is not None:
                 # La cible choisie est annoncée aux loups : sinon seul le
                 # texte du message est visible et un loup ne peut pas savoir
                 # ce que son allié a réellement désigné.
                 state.wolf_room_log.append({
                     "author": None,
-                    "text": f"{wolf.pseudo} propose {state.players[target].pseudo}.",
+                    "text": f"{wolf.pseudo} propose {state.players[proposal].pseudo}.",
                 })
-                round_proposals[wolf.id] = target
-                last_proposal[wolf.id] = target
+                round_proposals[wolf.id] = proposal
+                last_proposal[wolf.id] = proposal
 
         everyone_proposed = len(round_proposals) == len(wolves)
         all_agree = len(set(round_proposals.values())) == 1

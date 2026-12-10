@@ -72,4 +72,6 @@ def _normalize(text: str) -> str:
 
 def is_blocked(text: str | None) -> bool:
     """True si le texte contient un propos haineux de la liste."""
-    return bool(text) and _BLOCKED.search(_normalize(text)) is not None
+    if not text:
+        return False
+    return _BLOCKED.search(_normalize(text)) is not None

@@ -44,9 +44,21 @@ class GameLoopHooks:
 class GameEngine:
     """Orchestre une partie complète : cycle de nuit -> vérification de victoire -> cycle de jour -> vérification de victoire."""
 
-    def __init__(self, debate_duration_s: int = 180, rng: random.Random | None = None):
+    def __init__(
+        self,
+        debate_duration_s: int = 180,
+        rng: random.Random | None = None,
+        witch_phase_s: float = 0.0,
+        wait: Callable[[float], object] = time.sleep,
+    ):
         self.debate_duration_s = debate_duration_s
         self.rng = rng or random.Random()
+        # FON-11 : durée minimale de la phase d'une sorcière IA vivante. 0 la désactive
+        # (tests du moteur) ; le serveur passe WITCH_PHASE_S. `wait` attend le reste de
+        # la phase : le serveur y branche son événement d'arrêt pour ne pas retarder
+        # un abandon.
+        self.witch_phase_s = witch_phase_s
+        self.wait = wait
         self.state: GameState | None = None
 
     def start(self, human_pseudo: str, human_role: Role | None = None) -> GameState:
@@ -69,8 +81,7 @@ class GameEngine:
 
         # La sorcière se réveille à son tour, découvre la cible des loups
         # et décide d'utiliser, ou non, sa potion de soin et/ou de poison.
-        state.phase = Phase.NUIT_SORCIERE
-        healed, poisoned_id = night.resolve_witch_phase(state, provider, wolf_target)
+        healed, poisoned_id = self._run_witch_phase(provider, wolf_target)
 
         # Le village se réveille : on calcule qui est réellement mort
         # cette nuit (soin et poison pris en compte) et on l'annonce.
@@ -86,6 +97,30 @@ class GameEngine:
         state.main_room_log.append({"author": None, "text": text})
 
         return dead_ids
+
+    def _run_witch_phase(self, provider: ActionProvider, wolf_target: str) -> tuple[bool, str | None]:
+        """Phase de la sorcière, à durée constante quand c'est une IA vivante (FON-11).
+
+        Sa durée dépendait du nombre d'appels d'IA (un par potion restante) : un
+        joueur loup lisait dans le chrono si la sorcière avait encore ses potions.
+        Une sorcière morte est passée : sa mort, et donc son rôle, sont déjà publics.
+        Une sorcière vivante sans potion attend comme les autres, sans quoi la phase
+        éclair trahirait qu'il ne lui en reste plus. Une sorcière humaine n'attend
+        pas : elle est la seule à observer la partie et connaît déjà ses potions.
+        """
+        state = self.state
+        witch = next((p for p in state.players.values() if p.role == Role.SORCIERE and p.alive), None)
+        if witch is None:
+            return False, None
+
+        state.phase = Phase.NUIT_SORCIERE
+        started = time.monotonic()
+        result = night.resolve_witch_phase(state, provider, wolf_target)
+        if not witch.is_human:
+            remaining = self.witch_phase_s - (time.monotonic() - started)
+            if remaining > 0:
+                self.wait(remaining)
+        return result
 
     def check_and_set_winner(self) -> Camp | None:
         state = self.state

@@ -188,6 +188,10 @@ AI_TOKEN_BUDGET = env_int("AI_TOKEN_BUDGET", DEFAULT_TOKEN_BUDGET)
 # Sans client WebSocket connecté depuis ce délai, la partie est abandonnée (économise les jetons IA).
 IDLE_ABANDON_S = float(os.environ.get("IDLE_ABANDON_S", "30"))
 PHASE_PAUSE_S = float(os.environ.get("PHASE_PAUSE_S", "2.5"))
+# FON-11 : durée minimale de la phase d'une sorcière IA vivante, qu'il lui reste
+# 0, 1 ou 2 potions, pour que le chrono ne trahisse pas ses potions. Couvre deux
+# appels d'IA ordinaires ; une phase plus lente que ce délai reste perceptible.
+WITCH_PHASE_S = float(os.environ.get("WITCH_PHASE_S", "12"))
 # FAKE_AI=1 : IA scriptée locale, pour tester l'interface sans clé API (Groq ni OpenRouter).
 # Adresse affichée sur les pages de confidentialité et de mentions légales pour
 # exercer ses droits. Obligatoire en production (contrôle `check --deploy`).

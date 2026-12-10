@@ -9,6 +9,7 @@ import random
 
 import pytest
 
+from agents.client import OpenRouterError, TokenBudgetExceeded
 from agents.provider import WOLF_LEAK_RETRY_INSTRUCTION, AIActionProvider, leaks_wolf_secret
 from engine.context import build_context
 from engine.models import Phase, Role
@@ -56,14 +57,27 @@ def test_ordinary_debate_messages_are_not_flagged(message):
     assert not leaks_wolf_secret(message)
 
 
+class Raw(str):
+    """Réponse renvoyée telle quelle par le faux modèle (texte non JSON, par exemple)."""
+
+
 class Scripted:
+    """Faux modèle : chaque élément est un message (réponse JSON avec `action`), une
+    réponse brute (`Raw`) ou une exception levée par le fournisseur."""
+
     def __init__(self, *messages, action=None):
-        self.replies = [json.dumps({"message": m, "action": action}) for m in messages]
+        self.replies = list(messages)
+        self.action = action
         self.prompts = []
 
     def complete(self, system_prompt, user_content):
         self.prompts.append(user_content)
-        return self.replies.pop(0)
+        reply = self.replies.pop(0)
+        if isinstance(reply, Exception):
+            raise reply
+        if isinstance(reply, Raw):
+            return str(reply)
+        return json.dumps({"message": reply, "action": self.action})
 
 
 def _setup(role, phase, client):
@@ -88,13 +102,43 @@ def test_a_leaking_wolf_is_asked_once_to_rephrase():
     assert client.prompts[1].endswith(WOLF_LEAK_RETRY_INSTRUCTION)
 
 
-def test_a_wolf_leaking_twice_loses_its_message_but_keeps_its_vote():
-    client = Scripted(LEAK, LEAK, action={"type": "day_vote", "target": "human"})
-    provider, wolf, context = _setup(Role.LOUP, Phase.JOUR_VOTE, client)
+def test_a_wolf_leaking_twice_in_the_debate_stays_silent():
+    client = Scripted(LEAK, LEAK)
+    provider, wolf, context = _setup(Role.LOUP, Phase.JOUR_DEBAT, client)
     response = provider.get_action(wolf.id, context)
     assert response["message"] is None
-    assert response["action"] == {"type": "day_vote", "target": "human"}
     assert len(client.prompts) == 2
+
+
+# --- FON-17 : la relance anti-fuite ne fait plus perdre de vote ---------------
+
+VOTE = {"type": "day_vote", "target": "human"}
+
+
+def test_a_vote_message_is_never_published_so_it_is_not_retried():
+    # Pendant le vote, le message n'est jamais publié (engine/day.py, collect_votes) :
+    # relancer coûtait un appel de plus et risquait de perdre un vote valide.
+    client = Scripted(LEAK, action=VOTE)
+    provider, wolf, context = _setup(Role.LOUP, Phase.JOUR_VOTE, client)
+    response = provider.get_action(wolf.id, context)
+    assert response["action"] == VOTE
+    assert response["message"] is None  # écarté quand même, par précaution
+    assert len(client.prompts) == 1
+
+
+@pytest.mark.parametrize("failed_retry", [
+    OpenRouterError("fournisseur en panne pendant la relance"),
+    TokenBudgetExceeded("budget atteint pendant la relance"),
+    Raw("ceci n'est pas du JSON"),
+])
+def test_a_failed_retry_keeps_the_first_answer_without_its_message(failed_retry, caplog):
+    client = Scripted(LEAK, failed_retry, action={"type": "day_vote", "target": "human"})
+    provider, wolf, context = _setup(Role.LOUP, Phase.JOUR_DEBAT, client)
+    with caplog.at_level("WARNING", logger="agents.provider"):
+        response = provider.get_action(wolf.id, context)
+    assert response == {"message": None, "action": {"type": "day_vote", "target": "human"}}
+    assert len(client.prompts) == 2
+    assert "sans réponse exploitable : tour sans message" in caplog.text
 
 
 def test_wolves_may_talk_freely_in_their_den_at_night():
@@ -128,3 +172,28 @@ def test_wolf_day_prompt_contains_the_night_summary_but_not_the_den():
     assert "[Salon loups]" not in prompt
     assert f"les loups ont désigné {victim.pseudo} comme victime (mort)" in prompt
     assert "seuls les loups les connaissent" in prompt
+
+
+def test_engine_counts_the_wolf_vote_instead_of_drawing_it_at_random():
+    # Scénario du contre-audit (revue/wolf_retry_vote.py) : un loup IA vote correctement
+    # mais son message fuit. Avant, la relance échouait et le vote était tiré au sort.
+    from engine.day import collect_votes
+
+    state = new_game("Camille", rng=random.Random(1), human_role=Role.VILLAGEOIS)
+    state.phase = Phase.JOUR_VOTE
+    ia = {pid: p for pid, p in state.players.items() if not p.is_human}
+    wolf = next(p for p in ia.values() if p.role == Role.LOUP)
+    client = Scripted(LEAK, OpenRouterError("relance en panne"), action={"type": "day_vote", "target": "human"})
+    provider = AIActionProvider(client, {k: p.pseudo for k, p in ia.items()},
+                                {k: p.role for k, p in ia.items()}, {k: p.personality for k, p in ia.items()})
+
+    class OnlyTheWolf:
+        def get_action(self, player_id, context):
+            if player_id == wolf.id:
+                return provider.get_action(player_id, context)
+            return {"message": None, "action": {"type": "day_vote", "target": wolf.id}}
+
+    votes, fallback_used = collect_votes(state, OnlyTheWolf(), rng=random.Random(0))
+    assert votes[wolf.id] == "human"
+    assert wolf.id not in fallback_used
+    assert len(client.prompts) == 1

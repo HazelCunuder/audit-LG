@@ -17,7 +17,37 @@ Aucun pour l'instant.
 
 Les commits sont listés du plus récent au plus ancien. Chaque entrée reprend le message de commit, puis le détail.
 
-### `fix(RGPD-07): never log the player pseudo`
+### `fix(FON-17): keep the wolf vote when its message leaks`
+
+**Problème.** Le filtre anti-fuite des loups (FON-02) s'appliquait au débat **et** au vote ([FON-17](../RAPPORT_CONTRE_AUDIT.md#fon-17)). Or le message d'un vote n'est jamais publié : `collect_votes` (`engine/day.py`) ne garde que l'action. Un loup IA qui votait correctement, mais dont le message était jugé révélateur, était donc relancé pour rien : un appel et jusqu'à 20 s de plus. Et si la relance échouait (fournisseur en panne, budget atteint, JSON invalide), l'exception faisait renvoyer `None` : le vote valide de la première réponse était perdu, et le moteur en tirait un au sort.
+
+**Changements.**
+
+| Zone | Fichiers | Changement |
+|---|---|---|
+| Phase filtrée | `agents/provider.py` | `PUBLIC_DEBATE_PHASE` : seul le débat publie les messages. Pendant le vote, un message révélateur est écarté par précaution, sans relance. |
+| Relance qui échoue | `agents/provider.py` | Nouvelle méthode `_without_wolf_leak` : si la relance lève une erreur de fournisseur, de budget ou de format, on garde la première réponse sans son message (avec un journal), au lieu de tout perdre. Si la relance fuit encore, on garde sa réponse sans message, comme avant. |
+| Tests | `tests/agents/test_wolf_secret.py` | Le faux modèle peut renvoyer une exception ou un texte brut ; l'ancien test qui imposait 2 appels pendant le vote verrouillait le défaut : il vérifie maintenant le débat. |
+
+**Cohérence du jeu.** Rien ne change pour le joueur pendant le débat : un message révélateur n'est toujours jamais publié, et l'IA a toujours une seconde chance de parler. Pendant le vote, le vote d'un loup IA compte désormais au lieu d'être tiré au sort, ce qui évite un « (vote par défaut) » trompeur dans l'annonce (IA-01).
+
+**Tests.**
+- 923 tests `pytest`, verts en local et dans les conditions de la CI ; `ruff` sans remarque.
+- Nouveaux tests :
+  - vote : un seul appel, vote gardé, message écarté ;
+  - débat : relance en échec (panne, budget, JSON invalide), première réponse gardée sans message ;
+  - moteur : dans `collect_votes`, le vote du loup compte et n'apparaît pas dans les votes par défaut (scénario du contre-audit).
+- Sur le code précédent, ces nouveaux tests échouent ; tous passent après.
+- Preuves rejouées sans changement : `agents_sorties_non_controlees.py` (fuites non publiées), `cout01_debat_sans_plafond.py` (10 appels).
+
+**Relecture.**
+- Vérifié dans le moteur : seuls le débat (`_take_turn`) et la concertation des loups la nuit publient un message ; jamais le vote.
+- Les noms de phase étaient écrits en dur (`"jour_debat"`, `"jour_vote"`) : ils viennent maintenant de l'énumération `Phase` du moteur, pour que le filtre ne cesse pas de s'appliquer en silence si une valeur change.
+- Le test de relance en échec vérifie aussi que l'incident est journalisé.
+
+**Limites connues.** Le message d'un vote reste généré par le modèle, puis ignoré : quelques dizaines de jetons par vote. Le supprimer demanderait de changer le contrat de réponse, pour un gain faible.
+
+### `fix(RGPD-07): never commit the player pseudo`
 
 **Problème.** Depuis FON-03, `_resolve_target` journalisait la cible brute écrite par une IA, par exemple « Cible « Zoé Martinez » de Sarah ramenée à l'identifiant human ». Quand une IA désigne le joueur par son pseudo, cas fréquent, ce pseudo partait dans les journaux de l'hébergeur ([RGPD-07](../RAPPORT_CONTRE_AUDIT.md#rgpd-07)). La page de confidentialité promet pourtant des journaux « sans pseudo, message ni adresse IP ». Par ailleurs, les avertissements anti-fuite des loups nommaient le joueur par `_player_names.get(player_id)`, qui aurait donné le pseudo si l'identifiant avait été `human`.
 

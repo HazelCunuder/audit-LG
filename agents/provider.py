@@ -25,7 +25,7 @@ from agents.client import LLMProviderError, TokenBudgetExceeded
 from agents.moderation import is_blocked
 from agents.prompts import assemble_system_prompt
 from agents.schema import ResponseParseError, parse_response
-from engine.models import Role
+from engine.models import Phase, Role
 
 logger = logging.getLogger(__name__)
 
@@ -68,7 +68,10 @@ WOLF_LEAK_RETRY_INSTRUCTION = (
     "(antre, concertation ou cible de la nuit, allié). Réécris-le sans en parler, "
     "comme un simple villageois."
 )
-DAY_PHASES = {"jour_debat", "jour_vote"}
+DAY_PHASES = {Phase.JOUR_DEBAT.value, Phase.JOUR_VOTE.value}
+# Seule phase où le message d'une IA est publié dans le salon public : pendant le
+# vote, collect_votes (engine/day.py) ne garde que l'action (FON-17).
+PUBLIC_DEBATE_PHASE = Phase.JOUR_DEBAT.value
 
 
 def _normalize(text: str) -> str:
@@ -425,23 +428,39 @@ class AIActionProvider:
         logger.warning("Cible de %s donnée %s, ramenée à l'identifiant %s", self._who(player_id), how, resolved)
         return {**response, "action": {**action, "target": resolved}}
 
+    def _without_wolf_leak(self, response: dict, context: dict, player_id: str,
+                           system_prompt: str, user_content: str) -> dict:
+        """Réponse d'un loup IA dont le message trahit les loups (FON-02).
+
+        Le message n'est jamais publié. Pendant le débat, on redemande une fois ;
+        pendant le vote, non : le message n'y est pas publié, et une relance ne
+        ferait que coûter un appel et risquer de perdre un vote valide (FON-17).
+        Si la relance échoue ou fuit encore, on garde l'action sans message :
+        un incident de la relance ne doit jamais coûter l'action déjà valable.
+        """
+        silent = {**response, "message": None}
+        if context.get("phase") != PUBLIC_DEBATE_PHASE:
+            return silent
+        logger.warning("Message public du loup IA %s refusé : il révélait le salon des loups", self._who(player_id))
+        try:
+            retried = parse_response(
+                self._client.complete(system_prompt, user_content + "\n" + WOLF_LEAK_RETRY_INSTRUCTION)
+            )
+        except (LLMProviderError, TokenBudgetExceeded, ResponseParseError):
+            logger.warning("Relance du loup IA %s sans réponse exploitable : tour sans message", self._who(player_id))
+            return silent
+        if self._is_public_wolf_leak(retried, context):
+            logger.warning("Message public du loup IA %s de nouveau refusé : tour sans message", self._who(player_id))
+            return {**retried, "message": None}
+        return retried
+
     def get_action(self, player_id: str, context: dict) -> dict | None:
         try:
             system_prompt = self._system_prompts[player_id]
             user_content = self._build_user_content(player_id, context)
             response = parse_response(self._client.complete(system_prompt, user_content))
             if self._is_public_wolf_leak(response, context):
-                # FON-02 : garde-fou côté serveur, en plus de la consigne. On
-                # redemande une fois ; si la fuite persiste, le message n'est pas
-                # publié, mais l'action (le vote) reste valable.
-                logger.warning("Message public du loup IA %s refusé : il révélait le salon des loups",
-                               self._who(player_id))
-                retry = user_content + "\n" + WOLF_LEAK_RETRY_INSTRUCTION
-                response = parse_response(self._client.complete(system_prompt, retry))
-                if self._is_public_wolf_leak(response, context):
-                    logger.warning("Message public du loup IA %s de nouveau refusé : tour sans message",
-                                   self._who(player_id))
-                    response = {**response, "message": None}
+                response = self._without_wolf_leak(response, context, player_id, system_prompt, user_content)
             response = self._resolve_target(response, context, player_id)
             return self._replace_ids_in_message(response, context)
         except (LLMProviderError, TokenBudgetExceeded, ResponseParseError):

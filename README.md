@@ -70,7 +70,7 @@ Toutes sont décrites dans `.env.example`.
 |---|---|
 | `GROQ_API_KEY` / `GROQ_MODELS` | Fournisseur principal (sans clé : OpenRouter seul). Sans aucune des deux clés (et sans `FAKE_AI=1`) : avertissement `game.W001` au lancement en développement, erreur `game.E002` qui fait échouer le build de production (`check --deploy`) |
 | `OPENROUTER_API_KEY` | Clé OpenRouter (secours, palier gratuit). Sans clé, OpenRouter n'est jamais appelé |
-| `OPENROUTER_MODELS` | Modèles séparés par des virgules, essayés dans l'ordre |
+| `OPENROUTER_MODELS` | Modèles séparés par des virgules, essayés dans l'ordre (vide : les deux modèles Gemma gratuits de `render.yaml`) |
 | `DJANGO_DEBUG` | `1` en local uniquement |
 | `DJANGO_SECRET_KEY` | **Obligatoire hors DEBUG** : sans elle, le serveur refuse de démarrer |
 | `DJANGO_ADMIN_URL` | Adresse de l'admin (ex. `gestion-7f3k2`) ; `admin` par défaut, signalé par `check --deploy` |

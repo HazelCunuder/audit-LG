@@ -14,7 +14,12 @@ from agents.client import DEFAULT_TOKEN_BUDGET
 from dotenv import load_dotenv
 
 BASE_DIR = Path(__file__).resolve().parent.parent
-load_dotenv(BASE_DIR / ".env")
+# Le fichier .env du poste sert au développement local. Les réglages de test
+# (config/settings_test.py) le désactivent avec DJANGO_DOTENV=0 : sinon les tests
+# dépendraient des clés et des modèles de chacun, et passeraient en local tout en
+# échouant en CI (QUAL-20).
+if os.environ.get("DJANGO_DOTENV", "1") != "0":
+    load_dotenv(BASE_DIR / ".env")
 
 DEBUG = os.environ.get("DJANGO_DEBUG", "0") == "1"
 # Hors DEBUG, la clé est obligatoire : une valeur par défaut écrite dans le dépôt

@@ -240,15 +240,28 @@ class _ChatCompletionClient:
         return None, shortest_wait
 
     @property
+    def missing_configuration(self) -> str | None:
+        """Ce qui empêche d'appeler ce fournisseur, ou None s'il est utilisable.
+
+        Le message nomme la variable à corriger : il sert au journal et aux
+        contrôles système (game.W001, game.E002)."""
+        if self.api_key is None:
+            return f"{self.API_KEY_ENV_VAR} vide"
+        if not self.models:
+            return f"aucun modèle utilisable dans {self.MODELS_ENV_VAR}"
+        return None
+
+    @property
     def configured(self) -> bool:
         """Une clé API et au moins un modèle : sinon, inutile d'appeler le fournisseur."""
-        return self.api_key is not None and bool(self.models)
+        return self.missing_configuration is None
 
     def complete(self, system_prompt: str, user_content: str, deadline: float | None = None) -> str:
-        if not self.configured:
+        missing = self.missing_configuration
+        if missing:
             # COUT-05 : sans clé, chaque requête serait refusée (« Bearer None ») après
             # un aller-retour réseau. On échoue tout de suite, sans rien envoyer.
-            raise self.ERROR_CLS(f"{type(self).__name__} non configuré : {self.API_KEY_ENV_VAR} absente")
+            raise self.ERROR_CLS(f"{type(self).__name__} non configuré : {missing}")
         content, wait = self._try_each_model(system_prompt, user_content, deadline)
         remaining = self._remaining(deadline)
         # Tous les modèles sont saturés pour quelques secondes (quota par minute) :
@@ -284,6 +297,9 @@ class OpenRouterClient(_ChatCompletionClient):
     MODELS_ENV_VAR = "OPENROUTER_MODELS"
     API_KEY_ENV_VAR = "OPENROUTER_API_KEY"
     ERROR_CLS = OpenRouterError
+    # Mêmes modèles que render.yaml et .env.example : sans OPENROUTER_MODELS, une
+    # clé seule suffit à activer le secours (QUAL-20), comme pour Groq.
+    DEFAULT_MODELS = ("google/gemma-4-31b-it:free", "google/gemma-4-26b-a4b-it:free")
     EXCLUDED_MODELS = frozenset({"openrouter/free", "openrouter/auto"})
     EXTRA_PAYLOAD = {"provider": {"data_collection": "deny"}}
 

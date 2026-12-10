@@ -1,0 +1,3 @@
+# Faux positifs de gitleaks, déjà présents dans l'historique (une empreinte par ligne).
+# Faux mot de passe d'un test de connexion à l'admin (RGPD-08 a), aujourd'hui marqué « gitleaks:allow ».
+ae8a305fdfbe237f8bad250bb2db672756da763b:game/tests/test_web.py:generic-api-key:530

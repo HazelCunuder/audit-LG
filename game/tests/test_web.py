@@ -3,7 +3,7 @@ import json
 import time
 
 from channels.testing import WebsocketCommunicator
-from django.test import Client, SimpleTestCase, override_settings
+from django.test import Client, SimpleTestCase, TestCase, override_settings
 
 from config.asgi import application
 from game.session import session, start_limiter
@@ -543,6 +543,69 @@ class PrivacyPageTests(SimpleTestCase):
             self.assertContains(Client().get("/confidentialite/"), "Âge minimum : 16 ans")
 
 
+class PrivacyPageMatchesCodeTests(TestCase):
+    """RGPD-08 a et RGPD-09 : chaque affirmation de la page est reliée au code."""
+
+    def test_admin_login_failures_are_stored_as_the_page_says(self):
+        """La base ne garde pas seulement des compteurs de coût : django-axes y
+        enregistre chaque échec de connexion à l'admin, sans mot de passe ni IP."""
+        from axes.models import AccessAttempt
+        from django.urls import reverse
+
+        wrong_password = "MotDePasse-Secret-42"  # gitleaks:allow (faux mot de passe du test)
+        Client().post(reverse("admin:login"), {"username": "studio", "password": wrong_password})
+        attempt = AccessAttempt.objects.get()
+        self.assertEqual(attempt.username, "studio")
+        self.assertIsNone(attempt.ip_address)
+        self.assertNotIn(wrong_password, attempt.post_data)
+
+        body = Client().get("/confidentialite/").content.decode()
+        self.assertIn("tentatives de connexion échouées à l'espace d'administration", body)
+        self.assertIn("identifiant saisi, navigateur, page et heure de chaque échec", body)
+        self.assertIn("Le mot de passe saisi et l'adresse IP ne sont pas enregistrés", body)
+        self.assertNotIn("garde seulement des compteurs de coût anonymes (aucun pseudo, aucun message).", body)
+
+    def test_admin_login_failures_retention_matches_axes_settings(self):
+        from django.conf import settings
+
+        self.assertTrue(settings.AXES_RESET_ON_SUCCESS)
+        self.assertEqual(settings.AXES_COOLOFF_TIME, 1)
+        body = Client().get("/confidentialite/").content.decode()
+        self.assertIn("effacées dès que l'identifiant concerné se connecte avec succès", body)
+        self.assertIn("une fois le blocage d'une heure écoulé", body)
+
+    def test_page_lists_votes_wolf_proposals_and_witch_target_as_sent_to_ais(self):
+        body = Client().get("/confidentialite/").content.decode()
+        for text in ("<strong>tes votes</strong>", "<strong>tes propositions de victime</strong>",
+                     "transmise à la sorcière si c'est une IA"):
+            self.assertIn(text, body)
+
+    def test_logged_events_are_the_ones_the_code_logs(self):
+        """La page annonçait le « début » de partie journalisé : il ne l'est pas."""
+        import inspect
+
+        from game import session as session_module
+
+        source = inspect.getsource(session_module)
+        self.assertIn('logger.info("Partie %s terminée"', source)
+        self.assertIn('logger.info("Partie %s abandonnée', source)
+        self.assertNotRegex(source, r'logger\.info\("Partie %s (lancée|commencée|démarrée)')
+        body = Client().get("/confidentialite/").content.decode()
+        self.assertIn("(fin ou abandon de la partie, erreurs)", body)
+        self.assertNotIn("(début, fin, erreurs)", body)
+
+    def test_transfer_safeguards_are_not_claimed_as_confirmed(self):
+        """RGPD-09 : aucune confirmation des clauses contractuelles types n'a été obtenue."""
+        body = Client().get("/confidentialite/").content.decode()
+        self.assertNotIn("prévues par les conditions de traitement des données de chaque prestataire", body)
+        self.assertIn("Nous n'avons pas encore obtenu de chaque prestataire la confirmation", body)
+        self.assertIn("OpenRouter ne signe d'accord de traitement des données qu'avec ses clients", body)
+
+    def test_legal_notice_does_not_promise_a_tool_that_does_not_exist(self):
+        """RGPD-08 a : aucun outil ne permet à l'éditeur d'interrompre une partie."""
+        self.assertNotContains(Client().get("/mentions-legales/"), "interrompre une partie")
+
+
 LEGAL = dict(
     PRIVACY_CONTACT_EMAIL="contact@example.org",
     LEGAL_PUBLISHER="Studio Test",
@@ -748,3 +811,45 @@ class ErrorPagesTests(SimpleTestCase):
 
         self.assertContains(Client().get("/"), 'rel="icon"')
         self.assertIsNotNone(finders.find("game/favicon.svg"))
+
+
+class MoreErrorPagesTests(SimpleTestCase):
+    """QUAL-24 : pages 400 et 403 du jeu (dont l'échec CSRF), sans style en ligne
+    bloqué par la CSP ; bandeaux de la page de jeu dans une zone repère."""
+
+    def _assert_game_page(self, resp, status, title):
+        self.assertEqual(resp.status_code, status)
+        body = resp.content.decode() if hasattr(resp, "content") else resp
+        self.assertIn(title, body)
+        self.assertIn("css/tailwind.css", body)
+        self.assertIn('rel="icon"', body)
+        self.assertNotIn("<style", body)
+
+    def test_csrf_failure_renders_the_game_page(self):
+        resp = Client(enforce_csrf_checks=True).post("/nouvelle-partie/", {"pseudo": "Alice"})
+        self._assert_game_page(resp, 403, "Formulaire expiré")
+
+    def test_bad_request_renders_the_game_page(self):
+        from django.test import RequestFactory
+        from django.views.defaults import bad_request
+
+        self._assert_game_page(bad_request(RequestFactory().get("/"), Exception()), 400, "Requête invalide")
+
+    def test_permission_denied_renders_the_game_page(self):
+        from django.test import RequestFactory
+        from django.views.defaults import permission_denied
+
+        self._assert_game_page(permission_denied(RequestFactory().get("/"), Exception()), 403, "Accès refusé")
+
+    def test_play_page_banners_are_inside_landmarks(self):
+        import re
+
+        from django.template.loader import render_to_string
+        from django.test import RequestFactory
+
+        html = render_to_string("game/play.html", request=RequestFactory().get("/jouer/"))
+        header = re.search(r"<header\b.*?</header>", html, re.S).group(0)
+        for marker in ("Tous les autres joueurs sont des IA", 'id="ai-budget-banner"', 'id="conn"'):
+            self.assertIn(marker, header)
+        self.assertIn('id="last-event" aria-label="Dernier événement"', html)
+        self.assertNotIn("{#", html)

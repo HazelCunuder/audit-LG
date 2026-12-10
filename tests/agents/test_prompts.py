@@ -163,3 +163,37 @@ def test_every_combination_gets_the_same_rule_without_contradiction(role, slug):
     if slug in _IMPULSIVE:
         # Pas d'aveu sous le coup de l'émotion : cohérent avec la règle générale.
         assert "tu ne révèles jamais ton rôle réel" in prompt
+
+
+# FON-12 : les fragments de personnalité sont envoyés aux joueuses comme aux
+# joueurs ; ils ne doivent rien accorder au masculin. Adjectifs relevés au
+# contre-audit, et leurs formes féminines pour l'autre sens.
+MASCULINE_ONLY = (
+    "mauvais joueur", "mauvais perdant", "stratège froid", "méthodique", "posé", "extrêmement impatient",
+    "pressé", "agacé", "Anxieux", "paniqué", "charmant", "chaleureux", "persuasif", "Accusé,",
+    "mauvais, pas stupide",
+)
+FEMININE_ONLY = ("mauvaise joueuse", "froide", "posée", "impatiente", "pressée", "paniquée",
+                 "charmante", "chaleureuse", "persuasive", "Accusée,")
+
+
+def test_personality_fragments_are_gender_neutral():
+    import re
+
+    for slug, fragment in PERSONALITY_FRAGMENTS.items():
+        for word in MASCULINE_ONLY + FEMININE_ONLY:
+            assert not re.search(rf"(?<!\w){re.escape(word)}(?!\w)", fragment), (slug, word)
+
+
+def test_a_female_player_prompt_has_no_masculine_self_description():
+    from agents.prompts import assemble_system_prompt
+    from engine.models import Role
+    from engine.roster import FEMININE_NAMES
+
+    for name in FEMININE_NAMES:
+        for slug in PERSONALITY_FRAGMENTS:
+            prompt = assemble_system_prompt(name, Role.VILLAGEOIS, slug)
+            assert "Tu es une joueuse" in prompt
+            personality = prompt[prompt.index("Personnalité :"):]
+            for word in MASCULINE_ONLY:
+                assert word not in personality, (name, slug, word)

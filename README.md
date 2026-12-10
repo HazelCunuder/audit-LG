@@ -33,7 +33,7 @@ Fournisseurs LLM : Groq (palier gratuit, liste de modèles) puis OpenRouter (mod
 
 ## Installation
 
-Prérequis : **Python 3.12** (version utilisée en production) et un accès réseau au premier `tailwind build`, qui télécharge l'exécutable Tailwind.
+Prérequis : **Python 3.12** (version utilisée en production) et un accès réseau au premier `tailwind build`, qui télécharge l'exécutable Tailwind dans la version figée par `TAILWIND_CLI_VERSION` (`config/settings.py`). Pour changer de version, mettre à jour ce réglage et l'empreinte SHA-256 vérifiée dans `render.yaml`.
 
 ```bash
 python -m venv .venv && source .venv/bin/activate
@@ -84,6 +84,7 @@ Toutes sont décrites dans `.env.example`.
 | `AI_TOKEN_BUDGET` | Jetons maximum par partie (150 000 par défaut) ; au-delà, les IA passent leur tour et le joueur est prévenu |
 | `AI_DAILY_TOKEN_BUDGET` | Jetons maximum de tout le site sur 24 heures glissantes (par défaut, le quota gratuit de Groq moins `AI_TOKEN_BUDGET` : 450 000) ; au-delà, l'accueil l'annonce et aucune nouvelle partie n'est lancée |
 | `PHASE_PAUSE_S` | Pause entre deux phases (2,5 s) |
+| `WITCH_PHASE_S` | Durée minimale de la phase d'une sorcière IA, pour ne pas trahir ses potions (12 s) |
 | `IDLE_ABANDON_S` | Délai sans fenêtre de jeu ouverte avant d'abandonner la partie (30 s) |
 
 ## Suivi des coûts (admin)

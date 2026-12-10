@@ -4,7 +4,11 @@
 {% block body %}
 <div class="flex min-h-dvh w-full flex-col gap-3 px-3 py-3 sm:px-6 lg:h-dvh lg:overflow-hidden lg:px-8">
 
-  <header class="flex flex-wrap items-center justify-between gap-3">
+  {% comment %}QUAL-24 : les bandeaux sont dans l'en-tête (zone repère « banner ») et
+  l'encart du dernier événement est une région nommée ; axe-core signalait du
+  contenu hors de toute zone repère.{% endcomment %}
+  <header class="flex flex-col gap-3">
+  <div class="flex flex-wrap items-center justify-between gap-3">
     <h1 class="logo-text text-3xl">Loups-Garous</h1>
     <div class="flex flex-wrap items-center gap-2 text-sm">
       <span id="ai-stats" class="max-w-[22rem] truncate rounded-full bg-ink/60 px-3 py-1 tabular-nums text-parchment/80" title="Modèle d'IA utilisé et jetons consommés par la partie"></span>
@@ -17,7 +21,7 @@
         {% csrf_token %}<button class="btn btn-ghost !py-1 text-sm" type="submit">Abandonner</button>
       </form>
     </div>
-  </header>
+  </div>
 
   <div role="note" class="rounded-lg border border-blood bg-black px-3 py-1 text-center text-sm">
     <span class="font-display text-blood-light">⚠️ Tous les autres joueurs sont des IA</span>
@@ -32,6 +36,7 @@
   </div>
 
   <div id="conn" class="hidden rounded-lg bg-blood-dark/80 px-3 py-2 text-center text-sm">Connexion perdue… reconnexion en cours.</div>
+  </header>
 
   <div class="grid flex-1 gap-3 lg:min-h-0 lg:grid-cols-[18rem_1fr]">
     <div class="flex min-h-0 flex-col gap-3">
@@ -40,7 +45,7 @@
       <ul id="players" class="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-1"></ul>
       <div id="witch" class="inset mt-3 hidden rounded-lg p-2 text-sm"></div>
     </aside>
-      <section id="last-event" class="panel flex min-h-24 flex-1 flex-col items-center justify-center gap-2 p-4 text-center" aria-live="polite">
+      <section id="last-event" aria-label="Dernier événement" class="panel flex min-h-24 flex-1 flex-col items-center justify-center gap-2 p-4 text-center" aria-live="polite">
         <span id="last-event-icon" class="text-6xl" aria-hidden="true"></span>
         <span id="last-event-text" class="text-base leading-snug text-parchment/90"></span>
         <span id="status" class="mt-2 text-sm italic text-parchment/70 empty:hidden"></span>

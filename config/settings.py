@@ -198,6 +198,10 @@ AI_DAILY_TOKEN_BUDGET = env_int("AI_DAILY_TOKEN_BUDGET", default_daily_token_bud
 # Sans client WebSocket connecté depuis ce délai, la partie est abandonnée (économise les jetons IA).
 IDLE_ABANDON_S = float(os.environ.get("IDLE_ABANDON_S", "30"))
 PHASE_PAUSE_S = float(os.environ.get("PHASE_PAUSE_S", "2.5"))
+# FON-11 : durée minimale de la phase d'une sorcière IA vivante, qu'il lui reste
+# 0, 1 ou 2 potions, pour que le chrono ne trahisse pas ses potions. Couvre deux
+# appels d'IA ordinaires ; une phase plus lente que ce délai reste perceptible.
+WITCH_PHASE_S = float(os.environ.get("WITCH_PHASE_S", "12"))
 # FAKE_AI=1 : IA scriptée locale, pour tester l'interface sans clé API (Groq ni OpenRouter).
 # Adresse affichée sur les pages de confidentialité et de mentions légales pour
 # exercer ses droits. Obligatoire en production (contrôle `check --deploy`).
@@ -213,6 +217,10 @@ MINIMUM_AGE = int(os.environ.get("MINIMUM_AGE", "15"))
 FAKE_AI = os.environ.get("FAKE_AI", "0") == "1"
 FAKE_AI_DELAY_S = float(os.environ.get("FAKE_AI_DELAY_S", "0.4"))
 
+# SEC-19 : version figée de l'exécutable Tailwind. Avec « latest », chaque build
+# téléchargeait la dernière version publiée, sans contrôle. render.yaml vérifie
+# aussi son empreinte SHA-256 avant de l'exécuter : à mettre à jour avec la version.
+TAILWIND_CLI_VERSION = "4.3.5"
 TAILWIND_CLI_SRC_CSS = str(BASE_DIR / "game" / "styles" / "source.css")
 TAILWIND_CLI_DIST_CSS = "css/tailwind.css"
 TAILWIND_CLI_ASSETS_ROOT = str(BASE_DIR / "assets")

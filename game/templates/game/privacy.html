@@ -5,13 +5,13 @@
   <header class="mb-6 text-center">
     <a href="{% url 'home' %}" class="logo-text text-4xl">Loups-Garous</a>
     <h1 class="mt-4 font-display text-3xl text-cream">Confidentialité et usage des données</h1>
-    <p class="mt-1 text-sm text-parchment/70">RGPD et règlement européen sur l'IA (AI Act) · dernière mise à jour : 9 décembre 2026</p>
+    <p class="mt-1 text-sm text-parchment/70">RGPD et règlement européen sur l'IA (AI Act) · dernière mise à jour : 10 décembre 2026</p>
   </header>
 
   <section class="panel mb-4 p-5">
     <h2 class="mb-2 font-display text-xl text-ember">En bref</h2>
     <ul class="list-disc space-y-1 pl-5 text-parchment/90">
-      <li>Pas de compte, pas d'e-mail : ta partie vit <strong>en mémoire</strong> sur le serveur. Une base de données garde seulement des compteurs de coût anonymes (aucun pseudo, aucun message).</li>
+      <li>Pas de compte, pas d'e-mail : ta partie vit <strong>en mémoire</strong> sur le serveur. Une base de données garde seulement des compteurs de coût anonymes (aucun pseudo, aucun message) et les tentatives de connexion échouées à l'espace d'administration.</li>
       <li>Ton <strong>pseudo</strong> et les <strong>messages que tu écris</strong> sont envoyés à des fournisseurs d'IA tiers pour que les IA puissent te répondre.</li>
       <li>Seuls deux cookies <strong>techniques</strong> sont utilisés : ni publicité, ni mesure d'audience.</li>
       <li><strong>N'écris aucune donnée personnelle</strong> (nom, adresse, numéro, données sensibles…) dans ton pseudo ou le chat.</li>
@@ -33,8 +33,9 @@
       <li><strong>Tes actions de jeu</strong> : votes, cibles, potions. Ton rôle est tiré au sort par le serveur.</li>
       <li><strong>Un identifiant de session aléatoire</strong>, stocké dans un cookie, qui permet de te reconnaître comme le joueur de la partie en cours.</li>
       <li><strong>Compteurs de coût</strong>, enregistrés dans une base de données : un identifiant de partie (date, heure et code aléatoire), l'heure de début et, pour chaque manche, le nombre d'appels aux IA et de jetons consommés. Ils ne contiennent ni ton pseudo, ni tes messages, ni ton rôle, ni ton adresse IP.</li>
+      <li><strong>Tentatives de connexion à l'espace d'administration</strong> (réservé à l'éditeur, sans lien avec le jeu), enregistrées dans la même base pour bloquer les essais de mots de passe en série : identifiant saisi, navigateur, page et heure de chaque échec. Le mot de passe saisi et l'adresse IP ne sont pas enregistrés.</li>
       <li><strong>Ton adresse IP</strong>, gardée en mémoire (jamais sur disque) pendant 1 heure après le lancement d'une partie, pour limiter le nombre de parties lancées depuis une même adresse.</li>
-      <li><strong>Données techniques de connexion</strong> (adresse IP, navigateur) : elles transitent aussi par l'hébergeur et ses journaux serveur, comme pour tout site web. Les journaux de l'application ne contiennent que l'identifiant de partie et des événements techniques (début, fin, erreurs), sans pseudo, message ni adresse IP.</li>
+      <li><strong>Données techniques de connexion</strong> (adresse IP, navigateur) : elles transitent aussi par l'hébergeur et ses journaux serveur, comme pour tout site web. Les journaux de l'application ne contiennent que l'identifiant de partie et des événements techniques (fin ou abandon de la partie, erreurs), sans pseudo, message ni adresse IP.</li>
     </ul>
     <p class="mt-2 text-parchment/90">Nous n'utilisons <strong>aucun</strong> outil de publicité, de pistage, d'analyse d'audience ni de profilage.</p>
   </section>
@@ -48,11 +49,11 @@
   <section class="panel mb-4 p-5">
     <h2 class="mb-2 font-display text-xl text-ember">4. Qui reçoit tes données ?</h2>
     <ul class="list-disc space-y-2 pl-5 text-parchment/90">
-      <li><strong>Fournisseurs d'IA : Groq, Inc.</strong> (États-Unis), qui fait tourner des modèles de langage sur ses propres serveurs, puis <strong>OpenRouter, Inc.</strong> (États-Unis) en solution de repli quand les modèles de Groq ne répondent plus : OpenRouter transmet alors la requête à l'hébergeur d'un modèle nommé à l'avance, en exigeant un hébergeur qui ne conserve pas les requêtes et ne s'en sert pas pour entraîner ses modèles. À chaque tour d'une IA, le serveur leur envoie : les consignes de son personnage, la liste des joueurs vivants (dont <strong>ton pseudo</strong>), l'historique des messages auxquels cette IA a accès (dont <strong>les tiens</strong>) et la phase de jeu. Ton <strong>rôle</strong> leur est transmis dans deux cas : si tu es loup (tes alliés loups IA le connaissent), et après ta mort (le rôle des morts est révélé à tout le village). <em>Ne leur sont jamais transmis :</em> ton adresse IP, ton cookie.</li>
+      <li><strong>Fournisseurs d'IA : Groq, Inc.</strong> (États-Unis), qui fait tourner des modèles de langage sur ses propres serveurs, puis <strong>OpenRouter, Inc.</strong> (États-Unis) en solution de repli quand les modèles de Groq ne répondent plus : OpenRouter transmet alors la requête à l'hébergeur d'un modèle nommé à l'avance, en exigeant un hébergeur qui ne conserve pas les requêtes et ne s'en sert pas pour entraîner ses modèles. À chaque tour d'une IA, le serveur leur envoie : les consignes de son personnage, la liste des joueurs vivants (dont <strong>ton pseudo</strong>), l'historique des messages auxquels cette IA a accès (dont <strong>les tiens</strong>), <strong>tes votes</strong> (ils sont publics et annoncés dans le salon du village) et la phase de jeu. Si tu es loup, tes alliés loups IA reçoivent aussi <strong>tes propositions de victime</strong>, et la victime choisie est transmise à la sorcière si c'est une IA. Ton <strong>rôle</strong> leur est transmis dans deux cas : si tu es loup (tes alliés loups IA le connaissent), et après ta mort (le rôle des morts est révélé à tout le village). <em>Ne leur sont jamais transmis :</em> ton adresse IP, ton cookie.</li>
       <li><strong>Hébergeur de l'application : Render Services, Inc.</strong> (États-Unis), service d'hébergement cloud.</li>
     </ul>
     <p class="mt-2 text-parchment/90">Les polices de caractères sont hébergées par l'application elle-même : ton navigateur ne contacte aucun service tiers (comme Google Fonts) pour afficher le site.</p>
-    <p class="mt-2 text-parchment/90"><strong>Transferts hors de l'Union européenne.</strong> Ces prestataires traitent les données aux États-Unis. Ces transferts sont encadrés par les <strong>clauses contractuelles types</strong> adoptées par la Commission européenne (décision d'exécution (UE) 2021/914), prévues par les conditions de traitement des données de chaque prestataire. Tu peux en demander une copie à l'adresse de contact indiquée plus haut. Ne rien écrire de personnel reste la meilleure protection.</p>
+    <p class="mt-2 text-parchment/90"><strong>Transferts hors de l'Union européenne.</strong> Ces prestataires traitent les données aux États-Unis. Le mécanisme visé pour encadrer ces transferts est celui des <strong>clauses contractuelles types</strong> adoptées par la Commission européenne (décision d'exécution (UE) 2021/914). <strong>Nous n'avons pas encore obtenu de chaque prestataire la confirmation que ces clauses s'appliquent à notre usage</strong> : la demande est en cours. En particulier, OpenRouter ne signe d'accord de traitement des données qu'avec ses clients « entreprise », ce que ce projet n'est pas. Cette page sera mise à jour dès réception des réponses ; tu peux en demander l'état à l'adresse de contact indiquée plus haut. Ne rien écrire de personnel reste la meilleure protection.</p>
   </section>
 
   <section class="panel mb-4 p-5">
@@ -61,6 +62,7 @@
       <li><strong>Ta partie</strong> (pseudo, messages, actions) reste en mémoire uniquement, jamais sur disque. Elle est effacée <strong>dès qu'elle est abandonnée</strong> : bouton « Abandonner », page quittée depuis plus de 30 secondes, partie de plus de 45 minutes ou trois tours sans réponse de ta part. Une partie <strong>terminée</strong> reste affichable 10 minutes (écran de fin), puis elle est effacée. Une nouvelle partie ou un redémarrage du serveur l'efface aussi.</li>
       <li><strong>Ton adresse IP</strong> : 1 heure en mémoire, puis oubliée.</li>
       <li><strong>Compteurs de coût</strong> : conservés dans la base de données pour suivre la dépense en IA du projet. Ils ne permettent pas de t'identifier.</li>
+      <li><strong>Tentatives de connexion à l'administration</strong> : effacées dès que l'identifiant concerné se connecte avec succès ; sinon, une fois le blocage d'une heure écoulé, à la prochaine connexion ou tentative de connexion à l'administration.</li>
       <li><strong>Cookies</strong> : voir ci-dessous.</li>
       <li><strong>Chez les prestataires</strong> (IA, hébergeur) : selon leurs politiques, que nous ne maîtrisons pas.</li>
     </ul>

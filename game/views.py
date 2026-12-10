@@ -36,6 +36,20 @@ def pseudo_skeleton(pseudo: str) -> str:
 # identifiants internes que voient les modèles (« human », « ia_1 »…).
 RESERVED_PSEUDOS = {pseudo_skeleton(name) for name in (NARRATEUR_LABEL, *PRENOMS, "human")}
 RESERVED_ID = re.compile(r"ia\d+")
+# SEC-15 : la comparaison exacte laissait passer « Le Narrateur », « Narratrice » ou
+# « Maître du jeu », lus par les IA comme une voix du jeu. Ces racines sont refusées
+# partout dans le pseudo ; elles sont assez longues pour ne pas toucher de vrais prénoms.
+RESERVED_PARTS = tuple(pseudo_skeleton(part) for part in (
+    "narrat", "maître du jeu", "maîtresse du jeu", "maître des jeux", "meneur de jeu",
+    "organisateur", "organisatrice", "système", "administrateur", "modérateur", "modératrice",
+))
+# Mots courts, refusés seuls ou suivis de chiffres seulement : en partie d'un nom, ils
+# toucheraient de vrais prénoms (« Benjamin », « Schumann »). Les prénoms des IA suivis
+# de chiffres (« Inès2 ») et les identifiants neutres envisagés pour FON-14 (« j1 ») aussi.
+AI_FIRST_NAMES = {pseudo_skeleton(name) for name in PRENOMS}
+RESERVED_WORD = re.compile(
+    r"(?:mj|ia|humain|human|jeu|j|" + "|".join(pseudo_skeleton(p) for p in PRENOMS) + r")\d*"
+)
 
 
 def pseudo_error(pseudo: str) -> str | None:
@@ -43,7 +57,11 @@ def pseudo_error(pseudo: str) -> str | None:
     if not pseudo:
         return "pseudo"
     skeleton = pseudo_skeleton(pseudo)
-    if skeleton in RESERVED_PSEUDOS or RESERVED_ID.fullmatch(skeleton):
+    words = {pseudo_skeleton(word) for word in re.split(r"[\s'-]+", pseudo)}
+    if (skeleton in RESERVED_PSEUDOS or RESERVED_ID.fullmatch(skeleton) or RESERVED_WORD.fullmatch(skeleton)
+            or any(part in skeleton for part in RESERVED_PARTS)
+            # « Ines bis », « Sarah toi » : le prénom d'une IA, mot à part du pseudo (SEC-15).
+            or words & AI_FIRST_NAMES):
         return "pseudo-reserve"
     if not skeleton or not PSEUDO_ALLOWED.fullmatch(pseudo):
         return "pseudo-invalide"

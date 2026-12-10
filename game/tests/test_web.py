@@ -55,6 +55,13 @@ class ViewTests(SimpleTestCase):
             resp = Client().post("/nouvelle-partie/", {"pseudo": pseudo})
             self.assertIn("erreur=pseudo-reserve", resp["Location"], pseudo)
 
+    def test_pseudos_imitating_a_game_voice_are_refused(self):
+        # SEC-15 : variantes acceptées par la comparaison exacte (preuve sec04_variantes.py).
+        for pseudo in ("Le Narrateur", "Narrateur 2", "Narratrice", "Maître du jeu", "MJ", "Systeme",
+                       "ia", "humain", "Inès2", "j1", "Organisateur", "Le modérateur", "Ines bis", "Sarah toi"):
+            resp = Client().post("/nouvelle-partie/", {"pseudo": pseudo})
+            self.assertIn("erreur=pseudo-reserve", resp["Location"], pseudo)
+
     def test_pseudo_outside_the_whitelist_is_refused(self):
         # « Nаrrateur » avec un « а » cyrillique, chevrons, guillemets, emoji, ponctuation seule.
         for pseudo in ("Nаrrateur", "<b>Alice</b>", 'Al"ice', "Alice 🐺", "...", "'-'"):
@@ -62,7 +69,9 @@ class ViewTests(SimpleTestCase):
             self.assertIn("erreur=pseudo-invalide", resp["Location"], pseudo)
 
     def test_ordinary_pseudos_are_accepted(self):
-        for pseudo in ("Alice", "Jean-Éloïse", "D'Artagnan", "Joueur 42", "Iness", "Narratrice"):
+        # « Benjamin », « Schumann », « Mia » contiennent « mj », « human », « ia » : pas de faux refus (SEC-15).
+        for pseudo in ("Alice", "Jean-Éloïse", "D'Artagnan", "Joueur 42", "Iness", "Benjamin", "Schumann", "Mia",
+                       "Jo", "Sarahlou"):
             resp = Client().post("/nouvelle-partie/", {"pseudo": pseudo})
             self.assertEqual(resp["Location"], "/jouer/", pseudo)
             session.abandon()

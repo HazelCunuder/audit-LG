@@ -30,7 +30,7 @@ MUTANTS = [
   ("M07", "game/consumers.py", 'if content.get("type") != "answer" or session.human is None:', "if session.human is None:", "Type de trame WebSocket non vérifié"),
   ("M08", "game/session.py", '"wolf_log": [entry(e) for e in list(state.wolf_room_log)] if wolf_visible else None', '"wolf_log": [entry(e) for e in list(state.wolf_room_log)]', "Salon des loups envoyé au navigateur d'un non-loup"),
   ("M09", "game/session.py", "            reveal = over or not p.alive or p.id == me.id or (wolf_visible and p.role == Role.LOUP)", "            reveal = True", "Tous les rôles révélés au navigateur"),
-  ("M10", "game/views.py", "    if skeleton in RESERVED_PSEUDOS or RESERVED_ID.fullmatch(skeleton):", "    if False:", "Pseudos réservés acceptés"),
+  ("M10", "game/views.py", "    if (skeleton in RESERVED_PSEUDOS or RESERVED_ID.fullmatch(skeleton) or RESERVED_WORD.fullmatch(skeleton)", "    if False and (skeleton in RESERVED_PSEUDOS or RESERVED_ID.fullmatch(skeleton) or RESERVED_WORD.fullmatch(skeleton)", "Pseudos réservés acceptés"),
   ("M11", "agents/provider.py", "escaped_text = html.escape(text, quote=False)", "escaped_text = text", "Balisage anti-injection non échappé"),
   ("M12", "game/session.py", "            self.clients = 0", "            pass", "Compteur de clients faussé entre deux parties"),
   ("M13", "game/session.py", "            \"ai_stats\": self._public_ai_stats(),", "            \"ai_stats\": self._public_ai_stats() if not self.engine.state.phase.value.startswith('nuit') else {\"model\": None, \"calls\": 0, \"total_tokens\": 0},", "Compteur remis à zéro la nuit au lieu d'être figé (FON-01)"),

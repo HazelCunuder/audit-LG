@@ -769,3 +769,45 @@ class ErrorPagesTests(SimpleTestCase):
 
         self.assertContains(Client().get("/"), 'rel="icon"')
         self.assertIsNotNone(finders.find("game/favicon.svg"))
+
+
+class MoreErrorPagesTests(SimpleTestCase):
+    """QUAL-24 : pages 400 et 403 du jeu (dont l'échec CSRF), sans style en ligne
+    bloqué par la CSP ; bandeaux de la page de jeu dans une zone repère."""
+
+    def _assert_game_page(self, resp, status, title):
+        self.assertEqual(resp.status_code, status)
+        body = resp.content.decode() if hasattr(resp, "content") else resp
+        self.assertIn(title, body)
+        self.assertIn("css/tailwind.css", body)
+        self.assertIn('rel="icon"', body)
+        self.assertNotIn("<style", body)
+
+    def test_csrf_failure_renders_the_game_page(self):
+        resp = Client(enforce_csrf_checks=True).post("/nouvelle-partie/", {"pseudo": "Alice"})
+        self._assert_game_page(resp, 403, "Formulaire expiré")
+
+    def test_bad_request_renders_the_game_page(self):
+        from django.test import RequestFactory
+        from django.views.defaults import bad_request
+
+        self._assert_game_page(bad_request(RequestFactory().get("/"), Exception()), 400, "Requête invalide")
+
+    def test_permission_denied_renders_the_game_page(self):
+        from django.test import RequestFactory
+        from django.views.defaults import permission_denied
+
+        self._assert_game_page(permission_denied(RequestFactory().get("/"), Exception()), 403, "Accès refusé")
+
+    def test_play_page_banners_are_inside_landmarks(self):
+        import re
+
+        from django.template.loader import render_to_string
+        from django.test import RequestFactory
+
+        html = render_to_string("game/play.html", request=RequestFactory().get("/jouer/"))
+        header = re.search(r"<header\b.*?</header>", html, re.S).group(0)
+        for marker in ("Tous les autres joueurs sont des IA", 'id="ai-budget-banner"', 'id="conn"'):
+            self.assertIn(marker, header)
+        self.assertIn('id="last-event" aria-label="Dernier événement"', html)
+        self.assertNotIn("{#", html)

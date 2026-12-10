@@ -306,7 +306,7 @@ class GameSession:
         self._dirty = threading.Event()
         self.running = False
         self.debate_deadline: float | None = None
-        self._last_payload = None
+        self._last_payload: str | None = None
 
     def _new_generation(self) -> None:
         """Change de partie et remet ses compteurs à zéro, d'un seul geste (QUAL-29)."""
@@ -339,7 +339,7 @@ class GameSession:
     @property
     def finished(self) -> bool:
         engine = self._live_engine()
-        return engine is not None and engine.state.phase == Phase.TERMINEE
+        return engine is not None and engine.current_state().phase == Phase.TERMINEE
 
     @property
     def group(self) -> str:
@@ -393,7 +393,7 @@ class GameSession:
                 on_inactive=lambda: self._abandon_if_current(gen, "joueur inactif", CLOSE_INACTIVE),
             )
             engine = self.engine
-            cost_tracker = None if settings.FAKE_AI else RoundCostTracker(lambda: engine.state.cycle)
+            cost_tracker = None if settings.FAKE_AI else RoundCostTracker(lambda: engine.current_state().cycle)
             ai = build_ai_provider(state, fake=settings.FAKE_AI, fake_delay_s=settings.FAKE_AI_DELAY_S,
                                   health=self.ai_health,
                                   token_budget=settings.AI_TOKEN_BUDGET,
@@ -696,7 +696,7 @@ class GameSession:
         engine, human = self._live_engine(), self.human  # lus une seule fois : une purge peut les effacer
         if engine is None:
             return {"active": False}
-        state = engine.state
+        state = engine.current_state()
         me = next(p for p in state.players.values() if p.is_human)
         over = state.phase == Phase.TERMINEE
         names = {pid: p.pseudo for pid, p in state.players.items()}

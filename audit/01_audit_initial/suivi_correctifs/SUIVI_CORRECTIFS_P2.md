@@ -1,6 +1,6 @@
 # Suivi des correctifs — jours 2 et 3
 
-Ce document complète [`RAPPORT_AUDIT.md`](RAPPORT_AUDIT.md) et [`REPARTITION_TACHES.md`](REPARTITION_TACHES.md) :
+Ce document complète [`RAPPORT_AUDIT.md`](../RAPPORT_AUDIT.md) et [`REPARTITION_TACHES.md`](../REPARTITION_TACHES.md) :
 
 1. les **correctifs à ajouter** au plan, apparus pendant la reprise, à traiter une fois les tâches prévues terminées ;
 2. le **changelog** : pour chaque commit, ce qui a changé, pourquoi, et comment c'est vérifié.

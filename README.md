@@ -75,7 +75,7 @@ Toutes sont décrites dans `.env.example`.
 | `DJANGO_SECRET_KEY` | **Obligatoire hors DEBUG** : sans elle, le serveur refuse de démarrer ; une clé triviale (moins de 32 caractères ou de 5 caractères distincts) fait échouer le build (`config.E002`). Sur Render, générée automatiquement |
 | `DJANGO_ADMIN_URL` | Adresse de l'admin (ex. `gestion-7f3k2`) ; `admin` par défaut en local ; **obligatoire en production** : sans elle, `check --deploy` lève l'erreur `config.E001` et le build échoue |
 | `DATABASE_URL` | Base PostgreSQL du suivi des coûts (vide = `db.sqlite3` local) |
-| `DJANGO_SUPERUSER_USERNAME` / `DJANGO_SUPERUSER_PASSWORD` / `DJANGO_SUPERUSER_EMAIL` | Compte de l'admin, créé au build par `manage.py ensure_admin` s'il n'existe pas ; mot de passe de 12 caractères minimum |
+| `DJANGO_SUPERUSER_USERNAME` / `DJANGO_SUPERUSER_PASSWORD` / `DJANGO_SUPERUSER_EMAIL` | Compte de l'admin, créé au build par `manage.py ensure_admin` s'il n'existe pas ; mot de passe de 12 caractères minimum, identifiant non évident (pas `admin`, `root`…) |
 | `SECURE_HSTS_SECONDS` | Durée HSTS hors DEBUG (3600 par défaut) ; à passer à `31536000` (1 an) une fois le HTTPS vérifié en production (`docs/exploitation.md`) |
 | `PRIVACY_CONTACT_EMAIL` | Contact affiché sur la page de confidentialité |
 | `FAKE_AI` / `FAKE_AI_DELAY_S` | `1` pour une IA scriptée locale, et son délai de réponse simulé (0,4 s) |

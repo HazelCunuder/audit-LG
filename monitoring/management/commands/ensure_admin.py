@@ -20,6 +20,13 @@ from django.core.exceptions import ValidationError
 from django.core.management.base import BaseCommand, CommandError
 
 
+# Identifiants que les robots essaient en premier (SEC-16). Le blocage après 5 échecs
+# se fait par identifiant (django-axes) : avec l'un d'eux, n'importe qui pourrait
+# bloquer l'accès de l'exploitant pendant 1 h sans avoir à le deviner.
+OBVIOUS_USERNAMES = {"admin", "administrateur", "administrator", "root", "superuser", "staff",
+                     "django", "test", "user", "webmaster", "gestion", "studio", "lanterne"}
+
+
 class Command(BaseCommand):
     help = "Crée le superutilisateur décrit par DJANGO_SUPERUSER_USERNAME / _PASSWORD s'il n'existe pas."
 
@@ -29,6 +36,11 @@ class Command(BaseCommand):
         if not username or not password:
             self.stdout.write("ensure_admin : variables absentes, aucun compte créé.")
             return
+        if username.strip().lower() in OBVIOUS_USERNAMES:
+            raise CommandError(
+                f"ensure_admin : identifiant « {username} » refusé, trop facile à deviner : un tiers "
+                "pourrait bloquer le compte en se trompant 5 fois. Choisir un identifiant non trivial."
+            )
         User = get_user_model()
         existing = User.objects.filter(username=username).first()
         email = os.environ.get("DJANGO_SUPERUSER_EMAIL", "")

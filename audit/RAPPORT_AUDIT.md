@@ -36,6 +36,11 @@ S'y ajoutent 6 problèmes de priorité **haute** :
 - des données envoyées à des fournisseurs d'IA non identifiés ;
 - une fuite d'information la nuit par le compteur de jetons.
 
+**Mise à jour du 9 décembre 2026 (jour 2).** En vérifiant les corrections, l'équipe a trouvé trois nouveaux constats, prouvés comme les autres (`sec10_*`, `sec11_*`, `fon11_*`) :
+- **[SEC-10](#sec-10) (critique)** : la limite de parties par IP, ajoutée pour corriger SEC-02, s'applique en production à **tout le site** (Daphne ne voit que l'adresse du proxy de Render). Un seul visiteur qui lance 3 parties bloque le jeu pour tout le monde pendant une heure. C'est une régression introduite par la correction (`e5de4af`), absente du commit audité.
+- **[SEC-11](#sec-11) (haute)** : un pseudo contenant `\` rend les cinq IA muettes ; votes et actions de nuit sont tirés au sort. Présent dans le commit audité.
+- **[FON-11](#fon-11) (majeure)** : la durée de la phase « Nuit — la sorcière » révèle ses potions restantes, la même information que FON-01 par un autre canal. Présent dans le commit audité.
+
 ### Échelle de gravité (5 niveaux)
 
 | Niveau | Définition | Quand corriger |
@@ -50,12 +55,14 @@ S'y ajoutent 6 problèmes de priorité **haute** :
 
 | Niveau | Nombre | Effort estimé |
 |---|---|---|
-| 🔴 Critique | 3 | 6 h 30 |
-| 🟠 Haute | 6 | 6 h 30 |
-| 🟣 Majeure | 10 | 12 h 15 (+ 1 à 2 jours pour le passage multi-parties) |
+| 🔴 Critique | 4 | 7 h 30 |
+| 🟠 Haute | 7 | 7 h |
+| 🟣 Majeure | 11 | 13 h 15 (+ 1 à 2 jours pour le passage multi-parties) |
 | 🔵 Mineure | 22 | 14 h 40 |
 | ⚪ Pas urgente | 10 | 5 h 45 (+ une décision sur la licence) |
-| **Total** | **51** | **≈ 45 h 40** |
+| **Total** | **54** | **≈ 48 h 10** |
+
+Chiffres mis à jour le 9 décembre 2026 avec [SEC-10](#sec-10), [SEC-11](#sec-11) et [FON-11](#fon-11).
 
 <a id="synthese"></a>
 
@@ -68,12 +75,14 @@ Cliquer sur un identifiant ouvre la fiche détaillée du constat (section 8).
 | **[SEC-01](#sec-01)** | 🔴 Critique | Sécurité · Fonctionnel | Un onglet resté ouvert reçoit la partie du joueur suivant et peut jouer à sa place | Groupe de diffusion propre à chaque partie ; vérifier le propriétaire à chaque envoi et à chaque action reçue ; fermer les connexions de l'ancienne partie | 2 h |
 | **[SEC-02](#sec-02)** | 🔴 Critique | Sécurité · Disponibilité · Coûts | Une partie lancée sans navigateur n'est jamais abandonnée : service bloqué pour tous, quotas d'IA consommés | Armer le minuteur d'abandon dès le lancement ; limiter les parties par IP ; durée maximale par partie | 3 h |
 | **[COUT-01](#cout-01)** | 🔴 Critique | Coûts · Disponibilité | Débat sans plafond de messages : une partie ordinaire où l'humain meurt tôt peut épuiser le quota d'IA partagé | Plafonner les prises de parole (2 par IA et par jour) ; budget de jetons par partie | 1 h 30 |
+| **[SEC-10](#sec-10)** | 🔴 Critique | Sécurité · Disponibilité | Derrière le proxy de Render, la limite de 3 parties par IP et par heure s'applique à tout le site : un visiteur bloque le jeu pour tous (régression du correctif de SEC-02) | Identifier le client par la dernière adresse de `X-Forwarded-For`, ajoutée par le proxy ; ne pas utiliser `--proxy-headers` | 1 h |
 | **[COUT-02](#cout-02)** | 🟠 Haute | Coûts · Fonctionnel | Réponses des IA non bornées : messages de taille illimitée, pas de `max_tokens` | Tronquer les messages d'IA à 500 caractères ; `max_tokens` ≈ 300 ; effort de raisonnement minimal | 1 h |
 | **[PERF-01](#perf-01)** | 🟠 Haute | Performance · Robustesse | Un tour d'IA peut bloquer 240 s, une phase de vote 40 min | Échéance globale de 20 s par tour d'IA ; délai HTTP de 8 s ; pas d'attente de 60 s en partie | 1 h 30 |
 | **[RGPD-01](#rgpd-01)** | 🟠 Haute | RGPD | Page de confidentialité inexacte (base de données, ordre des fournisseurs, rôle transmis, moyens d'effacement) | Corriger les 4 points et la date ; tester que la page suit la configuration | 1 h |
 | **[RGPD-02](#rgpd-02)** | 🟠 Haute | RGPD · LCEN | Mentions légales absentes, responsable non identifié, aucun contact en production | Page `/mentions-legales/` (LCEN art. 1-1 : éditeur, directeur de la publication, hébergeur) ; contact obligatoire en production | 1 h |
 | **[RGPD-03](#rgpd-03)** | 🟠 Haute | RGPD | Pseudo et messages envoyés hors UE à des fournisseurs non identifiés (`openrouter/free`), sans garantie de transfert nommée | Retirer `openrouter/free` ; `data_collection: deny` ; nommer les fournisseurs et le mécanisme de transfert (art. 13.1.f) | 1 h 30 + décision |
 | **[FON-01](#fon-01)** | 🟠 Haute | Fonctionnel (fuite d'information) | Le compteur d'appels et de jetons révèle l'activité de la sorcière la nuit (régression verrouillée par un test) | Geler le compteur la nuit ; inverser le test qui impose la fuite | 30 min |
+| **[SEC-11](#sec-11)** | 🟠 Haute | Sécurité (validation des entrées) · Fonctionnel · Coûts | Un pseudo contenant `\` fait jeter toutes les réponses des IA : plus aucune IA ne parle, votes et actions de nuit au hasard, appels facturés | Remplacement littéral (`re.sub(…, lambda m: pseudo, …)`) ; liste blanche de caractères (SEC-04) | 30 min |
 | **[SEC-03](#sec-03)** | 🟣 Majeure | Sécurité | Clé secrète Django publique utilisée en silence si la variable manque | Refuser de démarrer sans `DJANGO_SECRET_KEY` hors DEBUG | 15 min |
 | **[SEC-04](#sec-04)** | 🟣 Majeure | Sécurité (injection de prompt) | Pseudos réservés contournables : usurpation du Narrateur, confusion avec un identifiant d'IA | Normaliser (NFKC, sans accents) ; liste blanche de caractères ; interdire `ia_N` et `human` | 1 h |
 | **[SEC-05](#sec-05)** | 🟣 Majeure | Sécurité (authentification) | Admin : mot de passe non contrôlé, tentatives illimitées, URL par défaut | Validateurs de mot de passe ; `django-axes` ; URL d'admin non triviale | 1 h 30 |
@@ -84,6 +93,7 @@ Cliquer sur un identifiant ouvre la fiche détaillée du constat (section 8).
 | **[COUT-03](#cout-03)** | 🟣 Majeure | Coûts | Historique complet et prompt système renvoyés à chaque appel : coût par appel ×3 entre la manche 1 et la manche 4 | Fenêtre d'historique + résumé calculé par le moteur ; prompt système condensé | 3 h |
 | **[QUAL-01](#qual-01)** | 🟣 Majeure | Qualité · Robustesse | Aucune journalisation : erreurs des IA avalées, thread de jeu qui meurt en silence, aucune alerte IA injoignable | Configurer `LOGGING` ; journaliser les échecs sans contenu ; message « partie interrompue » | 2 h |
 | **[QUAL-02](#qual-02)** | 🟣 Majeure | Qualité (architecture) | Une seule partie possible pour tout le serveur : cause commune de SEC-01, SEC-02 et RGPD-04 | Registre de parties indexé par identifiant, un groupe par partie (chantier hors jours 2-3) | 1 à 2 j |
+| **[FON-11](#fon-11)** | 🟣 Majeure | Fonctionnel (fuite d'information) | La durée de la phase « Nuit — la sorcière » révèle les potions qui lui restent | Durée fixe (ou minimale) pour chaque phase de nuit, indépendante du nombre d'appels | 1 h + décision |
 | **[SEC-08](#sec-08)** | 🔵 Mineure | Sécurité (validation des entrées) | Trames WebSocket mal formées : plantage de la connexion | Vérifier les types reçus et renvoyer une erreur propre | 30 min |
 | **[SEC-09](#sec-09)** | 🔵 Mineure | Sécurité (dépendances) | Dépendances non figées, aucune veille des vulnérabilités | Fichier de versions figées ; `pip-audit` et Dependabot en CI | 30 min |
 | **[RGPD-05](#rgpd-05)** | 🔵 Mineure | RGPD | Aucune information sur l'âge minimum | Indiquer un âge minimum (décision du studio) | 15 min |
@@ -190,6 +200,7 @@ Chaque correction fera l'objet d'**un commit** et d'**un test**. Elle sera véri
 | **2 — Majeures rapides** | [SEC-03](#sec-03), [SEC-06](#sec-06), [SEC-04](#sec-04), [SEC-05](#sec-05), [RGPD-04](#rgpd-04), [QUAL-01](#qual-01) | 6 h 15 | `check --deploy` : 4 avertissements → 0 ; `sec03_*`, `sec04_*`, `sec05_*`, `rgpd04_*` |
 | **3 — Majeures longues** | [FON-02](#fon-02), [COUT-03](#cout-03), [SEC-07](#sec-07) | 6 h | `agents_sorties_non_controlees.py` ; `cout_mesure_partie.py` (jetons par appel en manche 3 : 7 050 → ≤ 2 500) |
 | **4 — Mineures et pas urgentes** | Selon le temps restant, en regroupant par fichier | ≈ 20 h | Tests associés |
+| **Ajouts du 9 déc.** | [SEC-10](#sec-10) (avec le lot 0), [SEC-11](#sec-11) (avec le lot 1), [FON-11](#fon-11) (avec le lot 3) | 2 h 30 | `sec10_*`, `sec11_*`, `fon11_*` ; tests marqués « échec attendu » qui doivent passer après correction (section 7) |
 | **Hors reprise** | [QUAL-02](#qual-02) (multi-parties) | 1 à 2 j | Décision d'architecture et de budget à prendre avec le studio |
 
 La mise hors ligne et les lots 0 à 2 représentent ≈ 19 h 30 de travail. Le lot 3 (≈ 6 h) et le lot 4 seront traités selon le temps restant, et tout ce qui ne sera pas fait sera listé dans le bilan final.
@@ -252,6 +263,11 @@ Le mode d'emploi détaillé est dans `audit/preuves/README.md`. Toutes les comma
 | `qual03_tests_mutation.py` | [QUAL-03](#qual-03), [FON-01](#fon-01) | 14 bugs volontaires injectés dans une copie du code : 3 non détectés ; le correctif de FON-01 est refusé par un test |
 | `qual08_selecteur_role.py` + `../captures/qual08_selecteur_1024.png` | [QUAL-08](#qual-08) | Libellés du sélecteur de rôle qui débordent selon la largeur |
 | `llm_reel_injection_ai_act.py` | section 3, [IA-02](#ia-02) | Injection résistée, IA reconnue (2 appels réels) |
+| `sec10_limite_ip_proxy.py` | [SEC-10](#sec-10) | 4 visiteurs différents derrière le proxy : le 4e est refusé ; avec `--proxy-headers`, Daphne retient l'adresse forgée par le client |
+| `sec11_pseudo_antislash.py` | [SEC-11](#sec-11) | Pseudo `Alex\` : 13 réponses valides jetées sur 13, aucun message d'IA ; pseudo `x\g<0>` : « human » affiché dans le chat |
+| `fon11_duree_phase_sorciere.py` | [FON-11](#fon-11) | Même nuit, mêmes décisions : « Nuit — la sorcière » affichée 0,60 s, 0,30 s ou 0 s selon les potions restantes |
+
+Les sorties de référence de ces trois scripts (9 décembre 2026) sont dans `audit/preuves/sorties/nouvelles_failles_2026-12-09.txt`. Chaque constat a aussi un test automatique, marqué « échec attendu » tant qu'il n'est pas corrigé : `game/tests/test_client_ip.py` (SEC-10), `tests/agents/test_hostile_pseudos.py` (SEC-11), `game/tests/test_hidden_information.py` (FON-11). Une fois la correction faite, le test passe en « succès inattendu » : il faut alors retirer la marque.
 
 ---
 
@@ -331,6 +347,28 @@ Chaque fiche indique le niveau, la catégorie, la preuve, l'impact, la recommand
 **Recommandation.** Deux prises de parole par IA et par jour (le temps restant devient une borne secondaire) ; budget de jetons par partie, au-delà duquel les IA passent leur tour. Objectif : ≤ 40 appels par partie.
 
 **Estimation** : 1 h 30.
+
+[↑ Retour à la synthèse](#synthese)
+
+---
+
+<a id="sec-10"></a>
+
+### 🔴 SEC-10 — Derrière le proxy de Render, un seul visiteur bloque le jeu pour tous
+**Niveau** : Critique · **Catégorie** : Sécurité (déni de service) · Disponibilité · *Constat ajouté le 9 décembre 2026*
+
+**Constat.** Le correctif de [SEC-02](#sec-02) (`e5de4af`) limite à 3 le nombre de parties par IP et par heure. `game/views.py::_client_ip` lit `REMOTE_ADDR`, mais `render.yaml` lance `daphne -b 0.0.0.0 -p $PORT config.asgi:application` sans `--proxy-headers`. Sur Render, `REMOTE_ADDR` est donc l'adresse du proxy pour **tous** les visiteurs : la limite devient « 3 parties par heure pour tout le site ». Le risque était noté dans la répartition des tâches (« à régler avec P4 avant de coder la limite ») mais n'a pas été traité.
+
+**Preuves.**
+- `sec10_limite_ip_proxy.py` : quatre visiteurs différents derrière la même adresse de proxy ; les trois premiers jouent, le quatrième reçoit `/?erreur=limite` sans avoir jamais lancé de partie.
+- Le même script montre que `--proxy-headers` ne suffit pas : Daphne 4.2.3 (`daphne.utils.parse_x_forwarded_for`) retient la **première** adresse de `X-Forwarded-For`, écrite par le client. Avec « 1.2.3.4, 198.51.100.66 », l'adresse retenue est `1.2.3.4`.
+- Test `game/tests/test_client_ip.py` : deux tests en échec attendu.
+
+**Impact.** En production, trois parties lancées par n'importe qui, volontairement ou non, rendent le jeu inaccessible à tous pendant une heure. Avec `--proxy-headers` seul, ce serait l'inverse : chacun contournerait la limite en forgeant l'en-tête, et la protection de SEC-02 serait annulée.
+
+**Recommandation.** Dans `_client_ip`, prendre la **dernière** adresse de `X-Forwarded-For` (celle ajoutée par le proxy de Render) quand l'en-tête est présent, sinon `REMOTE_ADDR`. Laisser Daphne sans `--proxy-headers`. Vérifier dans la documentation de Render comment son proxy remplit l'en-tête, puis retirer les marques « échec attendu » des tests.
+
+**Estimation** : 1 h.
 
 [↑ Retour à la synthèse](#synthese)
 
@@ -458,6 +496,28 @@ La date de mise à jour (4 novembre) est antérieure au changement de fournisseu
 - Le test `test_stats_update_live_at_night_too` (`game/tests/test_session.py:142`) **impose** aujourd'hui la fuite : `qual03_tests_mutation.py` montre que le correctif fait échouer la suite (mutant M13).
 
 **Recommandation.** Geler le compteur pendant la nuit et publier le cumul au lever du jour ; inverser le test.
+
+**Estimation** : 30 min.
+
+[↑ Retour à la synthèse](#synthese)
+
+---
+
+<a id="sec-11"></a>
+
+### 🟠 SEC-11 — Un pseudo contenant `\` rend les cinq IA muettes
+**Niveau** : Haute · **Catégorie** : Sécurité (validation des entrées) · Fonctionnel · Coûts · *Constat ajouté le 9 décembre 2026, présent dans le commit audité*
+
+**Constat.** `agents/provider.py::_replace_ids_in_message` remplace les identifiants internes par les pseudos avec `re.sub(motif, player["pseudo"], message)` (`agents/provider.py:290`). Le pseudo y sert de **modèle de remplacement** : `\` final, `\1` ou `C:\jeux` lèvent une erreur `re` sur **chaque** message d'IA, même s'il ne cite pas le joueur. Le `except Exception: return None` de `get_action` jette alors la réponse entière, action comprise. Aucun contrôle de l'accueil ne refuse ces pseudos.
+
+**Preuves.**
+- `sec11_pseudo_antislash.py` : une nuit et un jour avec le vrai `AIActionProvider` et un faux modèle qui répond toujours correctement. Pseudo `Alex` : 15 appels, 10 messages d'IA. Pseudo `Alex\` : **13 appels facturés, 13 réponses jetées, 0 message**.
+- Le pseudo `x\g<0>` ne fait pas planter le remplacement mais affiche « Je soupçonne xhuman. » : l'identifiant interne atteint le chat.
+- Test `tests/agents/test_hostile_pseudos.py` : 20 pseudos piégés, 11 cas en échec attendu.
+
+**Impact.** Un joueur, même par une simple faute de frappe, obtient une partie où aucune IA ne débat : les votes, la victime des loups et les potions sont tirés au sort. La partie est faussée et facile à gagner, et chaque appel reste facturé.
+
+**Recommandation.** Remplacement littéral : `re.sub(motif, lambda m: pseudo, message)`. En complément, la liste blanche de caractères prévue par [SEC-04](#sec-04).
 
 **Estimation** : 30 min.
 
@@ -646,6 +706,27 @@ La date de mise à jour (4 novembre) est antérieure au changement de fournisseu
 **Recommandation.** Registre de parties indexé par identifiant, avec expiration ; un groupe WebSocket par partie ; limite de parties simultanées liée au budget LLM ; Redis pour plusieurs instances. **À décider avec le studio.** Les correctifs ciblés de SEC-01 et SEC-02 suffisent pour la reprise.
 
 **Estimation** : 1 à 2 jours.
+
+[↑ Retour à la synthèse](#synthese)
+
+---
+
+<a id="fon-11"></a>
+
+### 🟣 FON-11 — La durée de la phase de la sorcière révèle ses potions restantes
+**Niveau** : Majeure · **Catégorie** : Fonctionnel (fuite d'information) · *Constat ajouté le 9 décembre 2026, présent dans le commit audité*
+
+**Constat.** Le moteur passe en phase `NUIT_SORCIERE` (`engine/engine.py:35`), puis n'appelle la sorcière IA que pour les potions qui lui restent (`engine/night.py::resolve_witch_phase`). Sans potion, la phase s'achève aussitôt ; avec une ou deux potions, elle dure le temps d'un ou deux appels d'IA, soit plusieurs secondes avec un vrai modèle. C'est l'information de [FON-01](#fon-01), qui passe cette fois par la durée d'affichage du libellé « Nuit — la sorcière ».
+
+**Preuves.**
+- `fon11_duree_phase_sorciere.py` : même nuit, mêmes décisions et mêmes morts, appel d'IA de 0,3 s. « Nuit — la sorcière » est affichée **0,60 s** avec deux potions, **0,30 s** avec une seule, **0 s** sans potion.
+- Test différentiel `game/tests/test_hidden_information.py` : `test_a_witch_without_any_potion_is_invisible` en échec attendu. Les autres secrets testés (nombre de potions quand il en reste au moins une, durée de concertation des loups) ne sont plus visibles dans l'état envoyé au navigateur depuis la correction de FON-01.
+
+**Pourquoi majeure.** La fuite est réelle et sans condition technique, mais elle demande au joueur d'observer et de comparer des durées. La latence variable des modèles la rend moins nette que le compteur de FON-01, sans la masquer pour autant.
+
+**Recommandation.** Donner à chaque phase de nuit une durée fixe, ou au moins une durée minimale, indépendante du nombre d'appels. C'est un choix de jeu, puisqu'il rallonge les nuits : à valider avec le studio.
+
+**Estimation** : 1 h + décision.
 
 [↑ Retour à la synthèse](#synthese)
 

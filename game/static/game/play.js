@@ -236,7 +236,7 @@
     if (s.phase === "terminee" && s.winner) {
       end.classList.remove("hidden"); end.classList.add("flex");
       $("end-emoji").textContent = s.i_won ? "🏆" : "💀";
-      $("end-title").textContent = s.winner_label + " gagnent !";
+      $("end-title").textContent = s.winner_title;
       $("end-text").textContent = s.i_won ? "Ton camp l'emporte. Bravo !" : "Ton camp a perdu cette fois.";
     }
   }

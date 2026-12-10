@@ -470,6 +470,35 @@ class EventDrivenBroadcastTests(SimpleTestCase):
                           if t.name == "game-watch" and t.is_alive()])
 
 
+class EndTitleTests(SimpleTestCase):
+    """FON-15 a : le titre de fin est accordé au camp gagnant."""
+
+    def test_end_title_agrees_with_the_winning_camp(self):
+        from engine.models import Camp
+        from game.session import WINNER_TITLES
+
+        self.assertEqual(WINNER_TITLES[Camp.VILLAGEOIS], "Le Village gagne !")
+        self.assertEqual(WINNER_TITLES[Camp.LOUPS], "Les Loups-Garous gagnent !")
+
+    @override_settings(FAKE_AI=True, FAKE_AI_DELAY_S=0, PHASE_PAUSE_S=0, HUMAN_TIMEOUT_S=0.05, DEBATE_DURATION_S=5)
+    def test_snapshot_sends_the_title_and_the_page_shows_it_as_is(self):
+        from pathlib import Path
+
+        from engine.models import Camp
+
+        session.abandon()
+        session.reset()
+        session.start("owner", "Moi")
+        try:
+            session.engine.state.winner = Camp.VILLAGEOIS
+            self.assertEqual(session.snapshot()["winner_title"], "Le Village gagne !")
+        finally:
+            session.abandon()
+        play_js = (Path(__file__).resolve().parents[1] / "static" / "game" / "play.js").read_text()
+        self.assertIn("s.winner_title", play_js)
+        self.assertNotIn('" gagnent !"', play_js)
+
+
 @override_settings(FAKE_AI=True, FAKE_AI_DELAY_S=0, PHASE_PAUSE_S=0, HUMAN_TIMEOUT_S=0.05, DEBATE_DURATION_S=5)
 class NightSecrecyTests(SimpleTestCase):
     """FON-11 : la nuit ne trahit pas l'activité de la sorcière IA."""

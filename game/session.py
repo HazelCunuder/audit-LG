@@ -50,6 +50,8 @@ PHASE_LABELS = {
     Phase.TERMINEE: "Partie terminée",
 }
 WINNER_LABELS = {Camp.LOUPS: "Les Loups-Garous", Camp.VILLAGEOIS: "Le Village"}
+# Titre de l'écran de fin, accordé au sujet (FON-15 : « Le Village gagnent ! »).
+WINNER_TITLES = {Camp.LOUPS: "Les Loups-Garous gagnent !", Camp.VILLAGEOIS: "Le Village gagne !"}
 NIGHT_PHASES = (Phase.NUIT_LOUPS, Phase.NUIT_SORCIERE)
 
 
@@ -631,6 +633,7 @@ class GameSession:
             "cycle": state.cycle,
             "winner": winner.value if winner else None,
             "winner_label": WINNER_LABELS[winner] if winner else None,
+            "winner_title": WINNER_TITLES[winner] if winner else None,
             "i_won": bool(winner) and winner == (Camp.LOUPS if me.role == Role.LOUP else Camp.VILLAGEOIS),
             "me": {
                 "id": me.id, "pseudo": me.pseudo, "alive": me.alive, "role": me.role.value,

@@ -87,6 +87,9 @@ class GameEngine:
         # cette nuit (soin et poison pris en compte) et on l'annonce.
         dead_ids = night.apply_night_deaths(state, wolf_target, healed, poisoned_id)
 
+        # FON-15 : la phase change avant l'annonce, sinon « Le jour se lève » restait
+        # affiché sous « Nuit — la sorcière » jusqu'au début du débat.
+        state.phase = Phase.JOUR_DEBAT
         state.day_log_starts.append(len(state.main_room_log))  # COUT-03 : début du jour
         state.main_room_log.append({"author": None, "text": "☀️ Le jour se lève, le village se réveille…"})
         if dead_ids:
@@ -192,6 +195,12 @@ class GameEngine:
 
         return eliminated, fallback_used
 
+    def _night_falls(self, hooks: GameLoopHooks) -> None:
+        """FON-15 : la nuit commence avant l'annonce « La nuit tombe », sinon l'écran
+        affichait « Jour — vote · tour N+1 » pendant la pause qui la suit."""
+        self.state.phase = Phase.NUIT_LOUPS
+        hooks.night_falls()
+
     def play(
         self,
         provider: ActionProvider,
@@ -201,7 +210,7 @@ class GameEngine:
         """Joue la partie jusqu'à un vainqueur, `max_cycles` manches ou un arrêt demandé
         par `hooks.should_stop()`. Seule boucle de partie du projet (QUAL-05)."""
         hooks = hooks or GameLoopHooks()
-        hooks.night_falls()
+        self._night_falls(hooks)
         winner = self.check_and_set_winner()
         if winner is not None:
             return winner
@@ -222,6 +231,6 @@ class GameEngine:
                 return winner
 
             self.state.cycle += 1
-            hooks.night_falls()
+            self._night_falls(hooks)
 
         return self.state.winner

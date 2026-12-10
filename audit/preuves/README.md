@@ -1,6 +1,6 @@
 # Preuves reproductibles du rapport d'audit
 
-Les scripts sont dans [`scripts/`](scripts/). Chacun reproduit un ou plusieurs constats de [`../RAPPORT_AUDIT.md`](../RAPPORT_AUDIT.md). Son nom commence par l'identifiant du constat (`sec01_…` pour SEC-01, `cout01_…` pour COUT-01, etc.).
+Les scripts sont dans [`scripts/`](scripts/). Chacun reproduit un ou plusieurs constats de [`../RAPPORT_AUDIT.md`](../01_audit_initial/RAPPORT_AUDIT.md). Son nom commence par l'identifiant du constat (`sec01_…` pour SEC-01, `cout01_…` pour COUT-01, etc.).
 
 Les scripts **ne modifient pas le code audité** : ils l'importent et le pilotent avec une IA scriptée (`FAKE_AI`), des délais raccourcis et une base SQLite jetable. Ils n'ont besoin ni de réseau ni de clé API, sauf `llm_reel_injection_ai_act.py`.
 

@@ -24,7 +24,7 @@ MUTANTS = [
   ("M01", "engine/victory.py", "len(alive_wolves) > len(alive_others)", "len(alive_wolves) >= len(alive_others)", "Victoire des loups à la parité"),
   ("M02", "engine/actions.py", 'raise ActionInvalid("wolves cannot target other wolves")', "pass", "Un loup peut cibler un loup"),
   ("M03", "engine/actions.py", 'raise ActionInvalid("witch cannot heal herself")', "pass", "La sorcière peut se soigner"),
-  ("M04", "engine/context.py", '"wolf_room_log": state.wolf_room_log if is_wolf else None', '"wolf_room_log": state.wolf_room_log', "Salon des loups envoyé aux villageois"),
+  ("M04", "engine/context.py", 'if is_wolf and state.phase == Phase.NUIT_LOUPS else None', 'if True else None', "Salon des loups envoyé aux villageois"),
   ("M05", "game/providers.py", "    if target not in allowed:\n        return None, \"Choisis une cible dans la liste.\"\n", "", "Cible humaine hors liste acceptée"),
   ("M06", "game/views.py", "    if session.is_owner(_owner(request)):\n        session.abandon()", "    session.abandon()", "N'importe qui peut abandonner la partie d'un autre"),
   ("M07", "game/consumers.py", 'if content.get("type") != "answer" or session.human is None:', "if session.human is None:", "Type de trame WebSocket non vérifié"),
@@ -34,7 +34,7 @@ MUTANTS = [
   ("M11", "agents/provider.py", "escaped_text = html.escape(text, quote=False)", "escaped_text = text", "Balisage anti-injection non échappé"),
   ("M12", "game/session.py", "            self.clients = 0", "            pass", "Compteur de clients faussé entre deux parties"),
   ("M13", "game/session.py", "            \"ai_stats\": self._public_ai_stats(),", "            \"ai_stats\": self._public_ai_stats() if not self.engine.state.phase.value.startswith('nuit') else {\"model\": None, \"calls\": 0, \"total_tokens\": 0},", "Compteur remis à zéro la nuit au lieu d'être figé (FON-01)"),
-  ("M14", "engine/day.py", "        response = request_with_retry(provider, player_id, context, attempts=2)", "        response = request_with_retry(provider, player_id, context, attempts=1)", "Plus de relance pour le vote"),
+  ("M14", "engine/day.py", "            provider, player_id, context, attempts=2,", "            provider, player_id, context, attempts=1,", "Plus de relance pour le vote"),
   ("M15", "engine/night.py", "    if not witch.witch_poison_used and not blind_ai_witch:", "    if not blind_ai_witch:", "Poison réutilisable"),
 ]
 def run():

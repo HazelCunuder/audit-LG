@@ -380,7 +380,9 @@ class LoggingTests(SimpleTestCase):
         self.assertFalse(session.snapshot()["interrupted"])
 
     def test_abandon_is_logged_with_its_reason_and_no_personal_data(self):
-        session.start("owner", "Camille Durand")
+        # Loup : sollicité dès la première nuit, avant toute mort, la partie l'attend forcément.
+        # Avec un rôle tiré au sort, il pouvait mourir et la partie finir avant l'abandon (QUAL-20).
+        session.start("owner", "Camille Durand", Role.LOUP)
         game_id = session.game_id
         with self.assertLogs("game.session", "INFO") as logs:
             session.abandon()
@@ -388,8 +390,9 @@ class LoggingTests(SimpleTestCase):
 
     @override_settings(IDLE_ABANDON_S=0.1)
     def test_automatic_abandon_reason_is_logged(self):
+        # Loup : même raison que le test précédent.
         with self.assertLogs("game.session", "INFO") as logs:
-            session.start("owner", "Alice")
+            session.start("owner", "Alice", Role.LOUP)
             self.assertTrue(wait_until(lambda: not session.running, timeout=5))
         self.assertTrue(any("aucun client connecté" in line for line in logs.output))
 

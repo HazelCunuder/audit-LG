@@ -2,13 +2,11 @@
 
 Basée sur le rapport final [`RAPPORT_AUDIT.md`](RAPPORT_AUDIT.md) (commit `94ab311`) : 51 constats, environ 45 h 40 d'effort.
 
-**Mise à jour du 9 décembre 2026** : 3 constats ajoutés au rapport (SEC-10, SEC-11, FON-11 ; 54 constats, ≈ 48 h 10), tous confiés à P1 (+ 2 h 30).
-
 La répartition suit les **zones de code** plutôt que les catégories du rapport : chaque personne travaille surtout dans ses propres fichiers, ce qui limite les conflits de fusion. La charge est équilibrée à environ 11 h 30 par personne.
 
 | | Rôle | Fichiers principaux | Charge |
 |---|---|---|---|
-| **P1** | Session de jeu et temps réel | `game/session.py`, `game/consumers.py`, `game/views.py` (abandon), `game/providers.py` (HumanProvider) | 14 h (11 h 30 + 2 h 30 ajoutées le 9 déc.) |
+| **P1** | Session de jeu et temps réel | `game/session.py`, `game/consumers.py`, `game/views.py` (abandon), `game/providers.py` (HumanProvider) | 11 h 30 |
 | **P2** | Agents IA et coûts | `agents/`, `engine/day.py` | 11 h 30 |
 | **P3** | Conformité, interface et règles | `game/templates/`, `game/static/`, `game/styles/`, `engine/engine.py`, `engine/context.py`, `engine/roster.py`, `engine/victory.py`, `agents/prompts.py` | 10 h 55 |
 | **P4** | Sécurité, configuration, outillage et exploitation | `config/`, `monitoring/`, `render.yaml`, `requirements*.txt`, `.github/`, README, `game/views.py` (pseudo) | 11 h 45 |
@@ -17,7 +15,7 @@ Les noms sont à attribuer en équipe : Alexandre, Edilene, Flora, Hazel.
 
 ---
 
-## P1 — Session de jeu et temps réel (14 h)
+## P1 — Session de jeu et temps réel (11 h 30)
 
 P1 est sur le **chemin critique** : SEC-01 et SEC-02 sont les deux premières tâches du projet.
 
@@ -31,16 +29,10 @@ P1 est sur le **chemin critique** : SEC-01 et SEC-02 sont les deux premières t�
 | 6 | SEC-08 | 🔵 | Vérification des types reçus par le WebSocket, erreur propre au lieu d'un plantage | 30 min |
 | 7 | FON-04 | 🔵 | Délai d'un tour humain limité au temps de débat restant | 30 min |
 | 8 | QUAL-18 | ⚪ | Diffusion de l'état sur événement plutôt que par sondage toutes les 250 ms | 2 h |
-| 9 | SEC-10 | 🔴 | *Ajout du 9 déc.* Limite par IP : identifier le client par la dernière adresse de `X-Forwarded-For` (ajoutée par le proxy de Render), sans `--proxy-headers` ; retirer les « échecs attendus » de `game/tests/test_client_ip.py` | 1 h |
-| 10 | SEC-11 | 🟠 | *Ajout du 9 déc.* Remplacement littéral du pseudo dans `agents/provider.py:290` (`lambda m: pseudo`) ; retirer les `xfail` de `tests/agents/test_hostile_pseudos.py` | 30 min |
-| 11 | FON-11 | 🟣 | *Ajout du 9 déc.* Durée fixe (ou minimale) des phases de nuit ; retirer l'« échec attendu » de `game/tests/test_hidden_information.py` | 1 h + décision |
 | — | QUAL-02 | 🟣 | Passage multi-parties : hors reprise, dépend d'une décision du studio | 1 à 2 j |
 
 **Coordination**
-- La limite par IP de SEC-02 suppose que l'application voie la vraie adresse du client, ce qui dépend de la configuration de Daphne derrière le proxy Render (`--proxy-headers`). À régler avec P4 avant de coder la limite. **Non réglé : c'est devenu SEC-10.**
-- SEC-10 est **prioritaire** : c'est un constat critique, introduit par la correction de SEC-02. Le traiter avant les tâches 3 à 8 restantes, en vérifiant avec P4 (`render.yaml`) comment le proxy de Render remplit `X-Forwarded-For`.
-- SEC-11 touche `agents/provider.py`, la zone de P2 : une ligne, mais prévenir P2. Elle complète SEC-04 (P4), qui reste chargé de la liste blanche de caractères des pseudos.
-- FON-11 demande une décision de jeu (les nuits seront plus longues) : la poser au studio avec les autres questions.
+- La limite par IP de SEC-02 suppose que l'application voie la vraie adresse du client, ce qui dépend de la configuration de Daphne derrière le proxy Render (`--proxy-headers`). À régler avec P4 avant de coder la limite.
 - RGPD-04 et QUAL-01 touchent aussi `session.py` : les faire après la fusion de SEC-01 et SEC-02.
 
 ---
@@ -130,9 +122,9 @@ P4 commence par l'outillage : tout le monde en profite pour la suite.
 | Moment | P1 | P2 | P3 | P4 |
 |---|---|---|---|---|
 | **J2 matin** | SEC-01, SEC-02 | COUT-01, COUT-02 | Questions au studio ; RGPD-01, IA-01, IA-02, QUAL-07 | Mise hors ligne ou mot de passe chez l'hébergeur ; QUAL-04, QUAL-03 |
-| **J2 après-midi** | FON-01, RGPD-04, SEC-08 ; **SEC-10 dès que possible** | PERF-01, FON-02 | RGPD-02, RGPD-03, SEC-07 | SEC-03, SEC-06, SEC-04, SEC-05 |
+| **J2 après-midi** | FON-01, RGPD-04, SEC-08 | PERF-01, FON-02 | RGPD-02, RGPD-03, SEC-07 | SEC-03, SEC-06, SEC-04, SEC-05 |
 | **J3 matin** | QUAL-01, FON-04 | COUT-03, FON-05, FON-03 | FON-10, FON-06, FON-07, FON-08 | SEC-09, COUT-04, QUAL-05 (avec P1) |
-| **J3 après-midi** | QUAL-18 ; SEC-11, FON-11 ; relecture croisée | FON-09, COUT-05, QUAL-14 ; mesures après correction | Constats d'interface et pas urgents ; relecture finale de la page de confidentialité | QUAL-09, QUAL-06, QUAL-11, QUAL-10 ; `run_all.sh` complet |
+| **J3 après-midi** | QUAL-18 ; relecture croisée | FON-09, COUT-05, QUAL-14 ; mesures après correction | Constats d'interface et pas urgents ; relecture finale de la page de confidentialité | QUAL-09, QUAL-06, QUAL-11, QUAL-10 ; `run_all.sh` complet |
 | **Fin J3** | Bilan commun : objectifs chiffrés mis à jour, liste de ce qui n'a pas été fait et pourquoi | | | |
 
 ## Règles communes

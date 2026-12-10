@@ -3,6 +3,7 @@ from __future__ import annotations
 import random
 import re
 from collections import Counter
+from functools import partial
 from typing import Callable
 
 from engine.actions import validated_target
@@ -158,7 +159,7 @@ def collect_votes(
         context = build_context(state, player, [ActionType.DAY_VOTE.value])
         response = request_with_retry(
             provider, player_id, context, attempts=2,
-            error_for=lambda r, pid=player_id: vote_error(state, pid, r),
+            error_for=partial(vote_error, state, player_id),
         )
 
         target = validated_target(state, player_id, response, ActionType.DAY_VOTE)
@@ -166,6 +167,10 @@ def collect_votes(
             # Pas de vote exploitable : le moteur en attribue un d'office,
             # de préférence sur un joueur déjà soupçonné ce tour-ci.
             target = pick_vote_fallback(votes, alive_ids, rng, voter_id=player_id)
+            fallback_used.append(player_id)
+        elif (response or {}).get("scripted"):
+            # IA-03 : vote tiré par l'IA scriptée (coupe-circuit actif), annoncé
+            # comme vote par défaut : ce n'est pas un choix de l'IA.
             fallback_used.append(player_id)
 
         votes[player_id] = target

@@ -36,7 +36,7 @@ audit/
   2. le changelog, du commit le plus récent au plus ancien, avec le message exact du commit en titre.
 - Les liens vers le rapport du tour s'écrivent `../RAPPORT_….md`.
 
-**Tour 1** : `SUIVI_CORRECTIFS_P2.md` est ici. Les suivis de P1 (`contre_audit_alex`), P3 et P4 (`feat/lastAudit_Flora`) sont encore sur leurs branches. Une fois ces branches fusionnées, déplacer les fichiers arrivés à la racine de `audit/` dans `01_audit_initial/suivi_correctifs/`, et y corriger les liens (`RAPPORT_AUDIT.md` → `../RAPPORT_AUDIT.md`).
+**Tour 1** : `SUIVI_CORRECTIFS_P1.md` et `SUIVI_CORRECTIFS_P2.md` sont ici. Les suivis de P3 et P4 sont encore sur `feat/lastAudit_Flora`. Une fois cette branche fusionnée, déplacer les fichiers arrivés à la racine de `audit/` dans `01_audit_initial/suivi_correctifs/`, et y corriger les liens (`RAPPORT_AUDIT.md` → `../RAPPORT_AUDIT.md`).
 
 **Tour 2** : les suivis seront créés dans `02_contre_audit/suivi_correctifs/` au fil des corrections. Le fichier `.gitkeep` ne sert qu'à garder le dossier vide dans git ; il pourra être supprimé avec le premier suivi.
 
@@ -44,4 +44,4 @@ audit/
 
 `preuves/` reste commun aux deux tours, car les scripts sont appelés par leur chemin (`audit/preuves/scripts/…`) depuis la racine du dépôt :
 - `scripts/`, `captures/`, `sorties/` : preuves de l'audit initial ;
-- `contre_audit/scripts/` : preuves du contre-audit, à fusionner depuis la branche `contre_audit_alex`.
+- `contre_audit/scripts/` : preuves du contre-audit.

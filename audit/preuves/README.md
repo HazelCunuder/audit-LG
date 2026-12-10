@@ -16,7 +16,7 @@ pip install -r requirements-dev.txt tiktoken
 ## Lancer les preuves
 
 ```bash
-bash audit/preuves/scripts/run_all.sh                       # toutes les preuves sans serveur ni clé (~5 min)
+bash audit/preuves/scripts/run_all.sh                       # toutes les preuves sans serveur ni clé, mutation comprise (~8 min)
 python audit/preuves/scripts/sec01_fuite_websocket.py       # une preuve isolée
 python audit/preuves/scripts/qual03_tests_mutation.py       # tests de mutation (~3 min)
 python audit/preuves/scripts/cout_mesure_partie.py 20 0.5   # coût de 20 parties, IA répondant en 0,5 s

@@ -5,6 +5,11 @@ on:
   push:
     branches: [main, dev]
   pull_request:
+  # SEC-20 : exécution hebdomadaire (lundi 6 h UTC), pour qu'une vulnérabilité publiée
+  # pendant une période sans commit soit signalée par pip-audit.
+  schedule:
+    - cron: "0 6 * * 1"
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -18,8 +23,8 @@ jobs:
       # Réglages de test (clé jetable) : la production refuse de démarrer sans clé (SEC-03).
       DJANGO_SETTINGS_MODULE: config.settings_test
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
           cache: pip
@@ -30,6 +35,8 @@ jobs:
         run: pip install --require-hashes -r requirements.lock && pip install -r requirements-dev.txt
       - name: Linter (ruff)
         run: ruff check .
+      - name: Types (mypy, configuration dans mypy.ini)
+        run: mypy
       - name: Migrations à jour
         run: python manage.py makemigrations --check --dry-run
       - name: Tests (pytest + pytest-django)
@@ -39,17 +46,17 @@ jobs:
     name: Vulnérabilités des dépendances
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
       - name: pip-audit (versions déployées)
         run: |
-          pip install pip-audit
+          pip install pip-audit==2.10.1
           pip-audit --require-hashes -r requirements.lock
       - name: Fichier de versions à jour
         run: |
-          pip install uv
+          pip install uv==0.13.13
           uv pip compile requirements.txt --python-version 3.12 --generate-hashes --quiet -o /tmp/requirements.lock \
             --custom-compile-command "uv pip compile requirements.txt --python-version 3.12 --generate-hashes -o requirements.lock"
           diff <(grep -E '^[a-z]' requirements.lock) <(grep -E '^[a-z]' /tmp/requirements.lock) \
@@ -59,9 +66,9 @@ jobs:
     name: Détection de secrets
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0  # tout l'historique, pas seulement le dernier commit
-      - uses: gitleaks/gitleaks-action@v2
+      - uses: gitleaks/gitleaks-action@v3
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

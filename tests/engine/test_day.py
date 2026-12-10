@@ -66,6 +66,18 @@ def test_collect_votes_records_valid_votes():
     assert fallback_used == []
 
 
+def test_a_scripted_vote_is_kept_but_announced_as_a_default_vote():
+    # IA-03 : coupe-circuit actif, le vote de l'IA scriptée est valide mais tiré au hasard.
+    state = make_state_with_alive("ia_1", "ia_2")
+    provider = ScriptedProvider({
+        "ia_1": [{"message": None, "action": {"type": "day_vote", "target": "ia_2"}, "scripted": True}],
+        "ia_2": [{"message": None, "action": {"type": "day_vote", "target": "ia_1"}}],
+    })
+    votes, fallback_used = collect_votes(state, provider, rng=random.Random(1))
+    assert votes == {"ia_1": "ia_2", "ia_2": "ia_1"}
+    assert fallback_used == ["ia_1"]
+
+
 def test_a_self_vote_is_refused_and_replaced_by_a_vote_against_someone_else():
     state = make_state_with_alive("ia_1", "ia_2")
     provider = ScriptedProvider({

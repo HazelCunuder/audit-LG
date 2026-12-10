@@ -21,6 +21,10 @@
     {% if error == "pseudo-reserve" %}<p class="mb-3 rounded-lg bg-blood-dark/70 px-3 py-2 text-sm">Ce pseudo est déjà pris par un personnage du jeu, choisis-en un autre.</p>{% endif %}
     {% if error == "quota" and not ai_quota_reached %}<p class="mb-3 rounded-lg bg-blood-dark/70 px-3 py-2 text-sm">Le quota d'IA du jour vient d'être atteint : aucune partie ne peut être lancée pour l'instant. Réessaie dans quelques heures.</p>{% endif %}
     {% if error == "limite" %}<p class="mb-3 rounded-lg bg-blood-dark/70 px-3 py-2 text-sm">Trop de parties lancées depuis ta connexion. Réessaie dans une heure.</p>{% endif %}
+    {% if error == "inactif" %}<p class="mb-3 rounded-lg bg-blood-dark/70 px-3 py-2 text-sm">Ta partie a été arrêtée : tu n'as pas répondu à plusieurs demandes d'affilée.</p>{% endif %}
+    {% if error == "duree" %}<p class="mb-3 rounded-lg bg-blood-dark/70 px-3 py-2 text-sm">Ta partie a été arrêtée : elle avait atteint la durée maximale.</p>{% endif %}
+    {% if error == "effacee" %}<p class="mb-3 rounded-lg bg-blood-dark/70 px-3 py-2 text-sm">Ta partie était terminée : elle a été effacée du serveur, comme prévu quelques minutes après la fin.</p>{% endif %}
+    {% if error == "perdue" %}<p class="mb-3 rounded-lg bg-blood-dark/70 px-3 py-2 text-sm">Ta partie n'existe plus : ta connexion a été coupée trop longtemps, ou le serveur a redémarré.</p>{% endif %}
     {% if ai_quota_reached %}
       <p class="mb-1 font-display text-xl text-ember">Les IA du village se reposent</p>
       <p class="text-parchment/80">Le jeu utilise des IA gratuites, partagées par tous les joueurs, et leur quota du jour est atteint. Plus aucune partie ne peut être lancée pour l'instant : réessaie dans quelques heures.</p>

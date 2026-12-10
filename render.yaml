@@ -35,7 +35,7 @@ services:
         sync: false   # à renseigner dans le dashboard Render (12 caractères minimum, sinon le build échoue)
       # Adresse de l'admin, non triviale (ex. « gestion-7f3k2 ») : l'admin sera sur /<valeur>/.
       - key: DJANGO_ADMIN_URL
-        sync: false   # à renseigner dans le dashboard Render
+        sync: false   # à renseigner dans le dashboard Render (sans elle, le build échoue : config.E001)
       - key: OPENROUTER_API_KEY
         sync: false   # à renseigner dans le dashboard Render
       - key: OPENROUTER_MODELS
@@ -60,7 +60,9 @@ services:
         value: "150000"
 
 # PostgreSQL : suivi des coûts en jetons par manche (app monitoring).
-# Attention : la base gratuite de Render expire 30 jours après sa création.
+# Attention : la base gratuite de Render expire 30 jours après sa création, et le
+# coupe-circuit de l'admin avec elle (procédure : docs/exploitation.md). Coupe-circuit
+# de secours, sans base : variable AI_CALLS_ENABLED=0 dans le dashboard (QUAL-28).
 databases:
   - name: loups-garous-db
     plan: free

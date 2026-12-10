@@ -482,7 +482,9 @@ class AIActionProvider:
         loup…) reste vérifiée par le moteur.
         """
         action = response.get("action")
-        target = action.get("target") if isinstance(action, dict) else None
+        if not isinstance(action, dict):
+            return response
+        target = action.get("target")
         players = context.get("alive_players", [])
         if not isinstance(target, str) or any(p["id"] == target for p in players):
             return response

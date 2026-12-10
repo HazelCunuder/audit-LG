@@ -153,3 +153,12 @@ def test_play_stops_at_max_cycles_without_crashing_if_nobody_wins():
     # de sorcière), donc un vainqueur doit émerger bien avant max_cycles
     # puisque l'effectif se réduit
     assert winner in {Camp.LOUPS, Camp.VILLAGEOIS}
+
+
+def test_playing_before_start_raises_a_clear_error():
+    # SEC-20 (mypy) : sans partie démarrée, erreur explicite au lieu d'un AttributeError sur None.
+    import pytest
+
+    engine = GameEngine(rng=random.Random(0))
+    with pytest.raises(RuntimeError, match="start"):
+        engine.run_night_cycle(provider=None)

@@ -60,13 +60,23 @@ class GameEngine:
         self.witch_phase_s = witch_phase_s
         self.wait = wait
         self.state: GameState | None = None
+        # Posé par game/session.py sur la copie effacée d'une partie terminée (RGPD-04).
+        self.purged = False
+
+    def current_state(self) -> GameState:
+        """État de la partie en cours. `state` vaut None tant que start() n'a pas été
+        appelé (game/session.py le teste) ; le moteur et la session passent par ici
+        quand la partie a forcément commencé."""
+        if self.state is None:
+            raise RuntimeError("Aucune partie en cours : appeler start() d'abord.")
+        return self.state
 
     def start(self, human_pseudo: str, human_role: Role | None = None) -> GameState:
         self.state = roster.new_game(human_pseudo, rng=self.rng, human_role=human_role)
         return self.state
 
     def run_night_cycle(self, provider: ActionProvider) -> list[str]:
-        state = self.state
+        state = self.current_state()
 
         # Le village s'endort : la nuit commence, les loups se réveillent
         # en premier et se concertent en privé sur leur victime.
@@ -111,7 +121,7 @@ class GameEngine:
         éclair trahirait qu'il ne lui en reste plus. Une sorcière humaine n'attend
         pas : elle est la seule à observer la partie et connaît déjà ses potions.
         """
-        state = self.state
+        state = self.current_state()
         witch = next((p for p in state.players.values() if p.role == Role.SORCIERE and p.alive), None)
         if witch is None:
             return False, None
@@ -126,7 +136,7 @@ class GameEngine:
         return result
 
     def check_and_set_winner(self) -> Camp | None:
-        state = self.state
+        state = self.current_state()
         already_over = state.phase == Phase.TERMINEE
         winner = victory.check_victory(state)
         if winner is not None:
@@ -146,7 +156,7 @@ class GameEngine:
         provider: ActionProvider,
         is_time_up: Callable[[], bool] | None = None,
     ) -> tuple[str | None, list[str]]:
-        state = self.state
+        state = self.current_state()
 
         if len(state.alive_ids()) == 2:
             # À deux (forcément un loup et un autre joueur), chacun vote contre
@@ -198,7 +208,7 @@ class GameEngine:
     def _night_falls(self, hooks: GameLoopHooks) -> None:
         """FON-15 : la nuit commence avant l'annonce « La nuit tombe », sinon l'écran
         affichait « Jour — vote · tour N+1 » pendant la pause qui la suit."""
-        self.state.phase = Phase.NUIT_LOUPS
+        self.current_state().phase = Phase.NUIT_LOUPS
         hooks.night_falls()
 
     def play(
@@ -230,7 +240,7 @@ class GameEngine:
             if winner is not None:
                 return winner
 
-            self.state.cycle += 1
+            self.current_state().cycle += 1
             self._night_falls(hooks)
 
-        return self.state.winner
+        return self.current_state().winner

@@ -55,6 +55,13 @@ class ViewTests(SimpleTestCase):
             resp = Client().post("/nouvelle-partie/", {"pseudo": pseudo})
             self.assertIn("erreur=pseudo-reserve", resp["Location"], pseudo)
 
+    def test_pseudos_imitating_a_game_voice_are_refused(self):
+        # SEC-15 : variantes acceptées par la comparaison exacte (preuve sec04_variantes.py).
+        for pseudo in ("Le Narrateur", "Narrateur 2", "Narratrice", "Maître du jeu", "MJ", "Systeme",
+                       "ia", "humain", "Inès2", "j1", "Organisateur", "Le modérateur", "Ines bis", "Sarah toi"):
+            resp = Client().post("/nouvelle-partie/", {"pseudo": pseudo})
+            self.assertIn("erreur=pseudo-reserve", resp["Location"], pseudo)
+
     def test_pseudo_outside_the_whitelist_is_refused(self):
         # « Nаrrateur » avec un « а » cyrillique, chevrons, guillemets, emoji, ponctuation seule.
         for pseudo in ("Nаrrateur", "<b>Alice</b>", 'Al"ice', "Alice 🐺", "...", "'-'"):
@@ -62,10 +69,28 @@ class ViewTests(SimpleTestCase):
             self.assertIn("erreur=pseudo-invalide", resp["Location"], pseudo)
 
     def test_ordinary_pseudos_are_accepted(self):
-        for pseudo in ("Alice", "Jean-Éloïse", "D'Artagnan", "Joueur 42", "Iness", "Narratrice"):
+        # « Benjamin », « Schumann », « Mia » contiennent « mj », « human », « ia » : pas de faux refus (SEC-15).
+        for pseudo in ("Alice", "Jean-Éloïse", "D'Artagnan", "Joueur 42", "Iness", "Benjamin", "Schumann", "Mia",
+                       "Jo", "Sarahlou"):
             resp = Client().post("/nouvelle-partie/", {"pseudo": pseudo})
             self.assertEqual(resp["Location"], "/jouer/", pseudo)
             session.abandon()
+
+    def test_typographic_and_extended_latin_pseudos_are_accepted(self):
+        # FON-18 : apostrophe des claviers iOS et macOS, tirets typographiques, Œ, Ł, Đ.
+        cases = {"O’Neil": "O'Neil", "Anne‑Marie": "Anne-Marie", "Anne–Marie": "Anne-Marie",
+                 "Œdipe": "Œdipe", "Łukasz": "Łukasz", "Đorđe": "Đorđe", "Zoë\u00a0B": "Zoë B"}
+        for raw, stored in cases.items():
+            resp = Client().post("/nouvelle-partie/", {"pseudo": raw, "role": "loup"})
+            self.assertEqual(resp["Location"], "/jouer/", raw)
+            self.assertEqual(session.engine.state.players["human"].pseudo, stored)
+            session.abandon()
+
+    def test_extended_latin_cannot_imitate_a_reserved_name(self):
+        # « ı » (i sans point) et « ł » sont ramenés à leur lettre de base pour la comparaison.
+        for pseudo in ("ıa2", "Narrateur", "Hum-ań"):
+            resp = Client().post("/nouvelle-partie/", {"pseudo": pseudo})
+            self.assertIn("erreur=pseudo-reserve", resp["Location"], pseudo)
 
     def test_invalid_pseudo_error_is_explained(self):
         self.assertContains(Client().get("/?erreur=pseudo-invalide"), "que des lettres")
@@ -692,11 +717,27 @@ class HealthCheckTests(SimpleTestCase):
 
         # Session factice : modifier la vraie était instable, car le thread d'une partie
         # d'un test précédent pouvait remettre `running` à False en se terminant.
-        with mock.patch("game.views.session", SimpleNamespace(running=True)), \
+        with mock.patch("game.views.session", SimpleNamespace(running=True, stalled_for=lambda: 0.0)), \
                 mock.patch("game.views.threading.enumerate", return_value=[]):
             response = Client().get("/healthz/")
         self.assertEqual(response.status_code, 503)
         self.assertIn("thread de jeu arrêté", response.json()["problemes"][0])
+
+    @override_settings(**FAST, GAME_STALL_S=300)
+    def test_unhealthy_when_a_running_game_no_longer_progresses(self):
+        # QUAL-25 : thread vivant mais bloqué (appel qui ne rend jamais la main) : 200 avant.
+        Client().post("/nouvelle-partie/", WOLF_ALICE)
+        session.last_progress -= 1000  # aucune avancée depuis plus de 16 min
+        response = Client().get("/healthz/")
+        self.assertEqual(response.status_code, 503)
+        self.assertIn("bloquée depuis", response.json()["problemes"][0])
+        session._notify()  # la partie avance de nouveau
+        self.assertEqual(Client().get("/healthz/").status_code, 200)
+
+    def test_a_finished_game_is_never_reported_as_stalled(self):
+        session.abandon()
+        session.last_progress -= 10_000
+        self.assertEqual(Client().get("/healthz/").status_code, 200)
 
     def test_unhealthy_when_the_engine_is_broken(self):
         from unittest import mock

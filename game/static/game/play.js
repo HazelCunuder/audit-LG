@@ -21,10 +21,23 @@
   }
 
   // ---- WebSocket --------------------------------------------------------
+  // Partie coupée par le serveur : la raison est affichée sur l'accueil (codes de game/session.py).
+  const CUT_REASONS = { 4410: "inactif", 4411: "duree", 4412: "effacee" };
+
+  // FON-22 : une connexion refusée dès l'ouverture arrive ici comme une simple coupure réseau.
+  // /jouer/ redirige quand la partie n'existe plus : c'est ce qui distingue les deux cas.
+  async function leaveIfGameIsGone() {
+    try {
+      const resp = await fetch("/jouer/", { redirect: "manual", cache: "no-store" });
+      if (resp.type === "opaqueredirect") location.href = "/?erreur=perdue";
+    } catch (e) { /* serveur injoignable : on continue d'essayer */ }
+  }
+
   function connect() {
+    let opened = false;
     const proto = location.protocol === "https:" ? "wss" : "ws";
     ws = new WebSocket(`${proto}://${location.host}/ws/game/`);
-    ws.onopen = () => { retry = 0; $("conn").classList.add("hidden"); };
+    ws.onopen = () => { opened = true; retry = 0; $("conn").classList.add("hidden"); };
     ws.onmessage = (ev) => {
       const msg = JSON.parse(ev.data);
       if (msg.type === "state") {
@@ -36,8 +49,10 @@
       }
     };
     ws.onclose = (ev) => {
+      if (CUT_REASONS[ev.code]) { location.href = "/?erreur=" + CUT_REASONS[ev.code]; return; }
       if (ev.code === 4403) { location.href = "/"; return; }
       $("conn").classList.remove("hidden");
+      if (!opened) leaveIfGameIsGone();
       setTimeout(connect, Math.min(1000 * 2 ** retry++, 8000));
     };
   }
@@ -187,8 +202,14 @@
     $("last-event-text").textContent = text;
   }
 
-  function renderAiStats(stats) {
+  function renderAiStats(stats, scripted) {
     const chip = $("ai-stats");
+    if (scripted) {
+      // IA-03 : le badge ne montre plus le dernier modèle appelé quand les IA sont scriptées.
+      chip.textContent = "🎭 IA scriptée";
+      chip.title = "Appels aux modèles d'IA suspendus : les autres joueurs suivent un script simple";
+      return;
+    }
     const tokens = stats.total_tokens.toLocaleString("fr-FR");
     chip.textContent = `🤖 ${stats.model || "en attente d'un appel"} · ${tokens} jeton${stats.total_tokens > 1 ? "s" : ""}`;
     chip.title = `Modèle d'IA utilisé · ${stats.calls} appel${stats.calls > 1 ? "s" : ""} · ${tokens} jetons consommés par la partie`;
@@ -212,13 +233,15 @@
   function render() {
     const s = state;
     if (!s || !s.active) { location.href = "/"; return; }
-    renderAiStats(s.ai_stats);
+    renderAiStats(s.ai_stats, !!s.ai_scripted);
     renderLastEvent(s.main_log);
     $("scene").classList.toggle("night", s.is_night);
     $("scene").classList.toggle("day", !s.is_night);
     $("ai-down").classList.toggle("hidden", !s.ai_down);
     $("ai-down").classList.toggle("flex", s.ai_down);
     renderAiBudget(!!s.ai_budget_exhausted);
+    // Coupe-circuit (IA-03) : non refermable, tant qu'il est actif.
+    $("ai-scripted-banner").classList.toggle("hidden", !s.ai_scripted);
     $("phase").textContent = (s.is_night ? "🌙 " : "☀️ ") + s.phase_label + " · tour " + s.cycle;
     $("role").textContent = (ROLE_EMOJI[s.me.role] || "") + " Tu es " + s.me.role_label;
     renderPlayers(s);

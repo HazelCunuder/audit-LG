@@ -210,7 +210,8 @@ class _ChatCompletionClient:
     @staticmethod
     def _parse_retry_after(response) -> float | None:
         try:
-            return float((getattr(response, "headers", None) or {}).get("retry-after"))
+            value = (getattr(response, "headers", None) or {}).get("retry-after")
+            return None if value is None else float(value)
         except (TypeError, ValueError):
             return None
 
@@ -324,7 +325,7 @@ class GroqClient(_ChatCompletionClient):
         # `max_tokens` est déprécié chez Groq au profit de `max_completion_tokens`.
         # L'effort de raisonnement n'est accepté que par les modèles qui raisonnent,
         # avec des valeurs propres à chaque famille : on ne l'envoie qu'à celles-ci.
-        params = {"max_completion_tokens": MAX_OUTPUT_TOKENS}
+        params: dict[str, int | str] = {"max_completion_tokens": MAX_OUTPUT_TOKENS}
         name = model.lower()
         if "gpt-oss" in name:
             params["reasoning_effort"] = "low"  # ne peut pas être désactivé

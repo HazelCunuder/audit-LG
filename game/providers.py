@@ -243,7 +243,7 @@ class RouterProvider:
                     health.budget_exhausted_at = (context["cycle"], context["phase"])
 
         pending = describe_request(state, player, context)
-        key = (state.cycle, context["phase"], tuple(context.get("legal_action_types") or []))
+        key: tuple = (state.cycle, context["phase"], tuple(context.get("legal_action_types") or []))
         if context["phase"] != Phase.JOUR_VOTE.value:
             # Chaque tour de parole ou de concertation est une nouvelle demande : un
             # délai dépassé ne fait que passer ce tour-là. Seule la relance immédiate

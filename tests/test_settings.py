@@ -57,11 +57,19 @@ PRODUCTION_ENV = {
 }
 
 
+# Variables du poste qui changent le résultat de `check --deploy` : elles ne doivent pas
+# venir de l'environnement du développeur ou de la CI (QUAL-20 c).
+AI_ENV = ("FAKE_AI", "GROQ_API_KEY", "OPENROUTER_API_KEY", "GROQ_MODELS", "OPENROUTER_MODELS")
+
+
 def test_check_deploy_has_no_security_warning():
+    # QUAL-20 c : `FAKE_AI` était hérité de l'environnement ; sans lui ni clé d'IA,
+    # game.E002 faisait échouer le test. On le fixe : seuls les contrôles de sécurité comptent ici.
+    inherited = {k: v for k, v in os.environ.items() if not k.startswith("DJANGO_") and k not in AI_ENV}
     result = subprocess.run(
         [sys.executable, "manage.py", "check", "--deploy"],
         cwd=ROOT, capture_output=True, text=True,
-        env={**{k: v for k, v in os.environ.items() if not k.startswith("DJANGO_")}, **PRODUCTION_ENV},
+        env={**inherited, **PRODUCTION_ENV, "FAKE_AI": "1"},
     )
     output = result.stdout + result.stderr
     assert result.returncode == 0, output

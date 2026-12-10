@@ -19,7 +19,32 @@ MAX_PSEUDO_LEN = 20
 # Liste blanche (SEC-04) : lettres latines, accentuées comprises, chiffres, espace,
 # apostrophe et tiret. Les autres alphabets sont refusés : un « а » cyrillique
 # s'affiche comme un « a » latin et permettait d'imiter « Narrateur ».
-PSEUDO_ALLOWED = re.compile(r"[A-Za-zÀ-ÖØ-öø-ÿ0-9' -]+")
+# FON-18 : bloc latin étendu A ajouté (Œ, Ł, Đ, Ş, Ž…), pour les prénoms français
+# et européens ; il ne contient aucun sosie d'une lettre de « Narrateur » ou « ia »
+# que le squelette ne ramène pas à sa lettre de base (voir SKELETON_LETTERS).
+PSEUDO_ALLOWED = re.compile(r"[A-Za-zÀ-ÖØ-öø-ÿĀ-ſ0-9' -]+")
+
+# FON-18 : les claviers iOS et macOS remplacent « ' » par « ’ », et certains claviers
+# insèrent des tirets ou des espaces typographiques. Ramenés à leur forme simple
+# avant la validation, au lieu de refuser le pseudo.
+TYPOGRAPHIC = str.maketrans({
+    "’": "'", "‘": "'", "ʼ": "'", "´": "'", "`": "'",
+    "‐": "-", "‑": "-", "‒": "-", "–": "-", "—": "-", "―": "-", "−": "-",
+    "\u00a0": " ", "\u202f": " ", "\u2009": " ",
+})
+
+
+def normalize_pseudo(raw: str) -> str:
+    """Pseudo tel qu'il est enregistré : forme Unicode composée, ponctuation
+    typographique simplifiée, espaces réduits, longueur bornée."""
+    text = unicodedata.normalize("NFC", raw).translate(TYPOGRAPHIC)
+    return " ".join(text.split())[:MAX_PSEUDO_LEN]
+
+
+# Lettres du bloc latin étendu A qui ne se décomposent pas en lettre + accent :
+# ramenées à leur lettre de base pour la comparaison (« ıa2 » ne doit pas imiter « ia2 »).
+SKELETON_LETTERS = str.maketrans({"ı": "i", "ł": "l", "ŀ": "l", "đ": "d", "ħ": "h", "ŧ": "t",
+                                  "ĸ": "k", "ſ": "s", "œ": "oe", "æ": "ae", "ø": "o", "ŋ": "n", "ĳ": "ij"})
 
 
 def pseudo_skeleton(pseudo: str) -> str:
@@ -28,7 +53,7 @@ def pseudo_skeleton(pseudo: str) -> str:
     tous « narrateur » ; « Inès » donne « ines » ; « ia_2 » donne « ia2 »."""
     text = unicodedata.normalize("NFKC", pseudo)
     text = "".join(c for c in unicodedata.normalize("NFKD", text) if not unicodedata.combining(c))
-    return "".join(c for c in text.casefold() if c.isalnum())
+    return "".join(c for c in text.casefold().translate(SKELETON_LETTERS) if c.isalnum())
 
 
 # Pseudos interdits à l'humain : le libellé des annonces du jeu (sinon ses messages
@@ -115,7 +140,7 @@ def home(request):
 
 @require_POST
 def new_game(request):
-    pseudo = " ".join(request.POST.get("pseudo", "").split())[:MAX_PSEUDO_LEN]
+    pseudo = normalize_pseudo(request.POST.get("pseudo", ""))
     error = pseudo_error(pseudo)
     if error:
         return redirect(f"/?erreur={error}")

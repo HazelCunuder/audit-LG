@@ -76,6 +76,22 @@ class ViewTests(SimpleTestCase):
             self.assertEqual(resp["Location"], "/jouer/", pseudo)
             session.abandon()
 
+    def test_typographic_and_extended_latin_pseudos_are_accepted(self):
+        # FON-18 : apostrophe des claviers iOS et macOS, tirets typographiques, Œ, Ł, Đ.
+        cases = {"O’Neil": "O'Neil", "Anne‑Marie": "Anne-Marie", "Anne–Marie": "Anne-Marie",
+                 "Œdipe": "Œdipe", "Łukasz": "Łukasz", "Đorđe": "Đorđe", "Zoë\u00a0B": "Zoë B"}
+        for raw, stored in cases.items():
+            resp = Client().post("/nouvelle-partie/", {"pseudo": raw, "role": "loup"})
+            self.assertEqual(resp["Location"], "/jouer/", raw)
+            self.assertEqual(session.engine.state.players["human"].pseudo, stored)
+            session.abandon()
+
+    def test_extended_latin_cannot_imitate_a_reserved_name(self):
+        # « ı » (i sans point) et « ł » sont ramenés à leur lettre de base pour la comparaison.
+        for pseudo in ("ıa2", "Narrateur", "Hum-ań"):
+            resp = Client().post("/nouvelle-partie/", {"pseudo": pseudo})
+            self.assertIn("erreur=pseudo-reserve", resp["Location"], pseudo)
+
     def test_invalid_pseudo_error_is_explained(self):
         self.assertContains(Client().get("/?erreur=pseudo-invalide"), "que des lettres")
 

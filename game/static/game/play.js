@@ -21,6 +21,9 @@
   }
 
   // ---- WebSocket --------------------------------------------------------
+  // Partie coupée par le serveur : la raison est affichée sur l'accueil (codes de game/session.py).
+  const CUT_REASONS = { 4410: "inactif", 4411: "duree", 4412: "effacee" };
+
   function connect() {
     const proto = location.protocol === "https:" ? "wss" : "ws";
     ws = new WebSocket(`${proto}://${location.host}/ws/game/`);
@@ -36,6 +39,7 @@
       }
     };
     ws.onclose = (ev) => {
+      if (CUT_REASONS[ev.code]) { location.href = "/?erreur=" + CUT_REASONS[ev.code]; return; }
       if (ev.code === 4403) { location.href = "/"; return; }
       $("conn").classList.remove("hidden");
       setTimeout(connect, Math.min(1000 * 2 ** retry++, 8000));

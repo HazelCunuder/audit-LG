@@ -9,13 +9,39 @@ Ce document complète [`RAPPORT_CONTRE_AUDIT.md`](../RAPPORT_CONTRE_AUDIT.md) et
 
 ## 1. Correctifs à ajouter (à traiter après le reste)
 
-Aucun pour l'instant.
+L'identifiant et le niveau sont des propositions, à valider avec l'équipe.
+
+| ID | Bloc | Niveau proposé | Catégorie | Constat | Recommandation | Correctif déjà prévu | Estimation | Origine |
+|---|---|---|---|---|---|---|---|---|
+| FON-22 | P1 | 🔵 Mineure | Fonctionnel (interface) | Un joueur qui perd sa connexion plus longtemps que `IDLE_ABANDON_S` (30 s : téléphone en veille, tunnel) voit sa partie abandonnée. À son retour, la page reste sur le bandeau de reconnexion et réessaie sans fin : le serveur refuse la connexion avant de l'accepter, donc le navigateur reçoit le code 1006 et jamais 4403. Reproduit dans Chromium. | Après un échec de reconnexion, demander au serveur si la partie existe encore, et sinon revenir à l'accueil avec un message. | Aucun : FON-13 ne couvre que les onglets encore connectés | 30 min | Vérification de FON-13 (10 déc. 2026) |
 
 ---
 
 ## 2. Changelog
 
 Les commits sont listés du plus récent au plus ancien. Chaque entrée reprend le message de commit, puis le détail.
+
+### `fix(FON-13): expliquer sur l'accueil pourquoi la partie a été coupée`
+
+**Problème** ([FON-13](../RAPPORT_CONTRE_AUDIT.md#fon-13)). Une partie coupée par le serveur (joueur inactif, durée maximale, effacement après la fin) renvoyait à l'accueil sans explication.
+
+**Changements.**
+
+| Zone | Fichiers | Changement |
+|---|---|---|
+| Raison | `game/session.py` | Un code de fermeture par raison (4410, 4411, 4412). La session retient l'identifiant et le code de la dernière partie coupée, sans donnée personnelle. |
+| Transmission | `game/consumers.py` | L'onglet est fermé avec ce code. Il est lu dans la session : un état resté en file ne peut pas faire perdre la raison. |
+| Affichage | `game/static/game/play.js`, `game/templates/game/home.html` | Redirection vers `?erreur=inactif`, `duree` ou `effacee`, avec un message pour chacun. |
+
+Un abandon volontaire ou une partie relancée gardent le code 4403, sans message.
+
+**Tests.**
+- 7 tests dans `game/tests/test_cut_reason.py`, dont un qui compare les codes du serveur et ceux de `play.js`.
+- Les trois coupures jouées dans Chromium : bon message, aucune erreur JavaScript.
+
+**Coordination.** `play.js` est aussi modifié par P3 (QUAL-26, `renderLog`) : fusionner après P3, comme prévu par la répartition.
+
+---
 
 ### `fix(QUAL-29a): isoler les compteurs d'IA et l'identifiant de journal de chaque partie`
 

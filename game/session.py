@@ -75,6 +75,13 @@ START_WINDOW_S = 3600
 # avant d'être effacée. Une partie abandonnée est effacée immédiatement.
 DEFAULT_GAME_RETENTION_S = 10 * 60
 
+# FON-13 : codes de fermeture du WebSocket. Quand le serveur coupe la partie de lui-même,
+# le code dit pourquoi, et play.js affiche la raison sur l'accueil (`?erreur=`).
+CLOSE_FORBIDDEN = 4403  # accès refusé, partie remplacée ou abandonnée par le joueur
+CLOSE_INACTIVE = 4410
+CLOSE_MAX_DURATION = 4411
+CLOSE_ERASED = 4412  # partie terminée, effacée après le délai de conservation
+
 
 def game_retention_s() -> float:
     return getattr(settings, "GAME_RETENTION_S", DEFAULT_GAME_RETENTION_S)
@@ -270,6 +277,8 @@ class GameSession:
         self._idle_timer: threading.Timer | None = None
         self._max_timer: threading.Timer | None = None
         self._purge_timer: threading.Timer | None = None
+        # Dernière partie coupée par le serveur : (identifiant, code de fermeture), FON-13.
+        self._last_cut: tuple[str | None, int] = (None, CLOSE_FORBIDDEN)
         self.reset()
 
     def reset(self) -> None:
@@ -333,6 +342,11 @@ class GameSession:
     def is_owner(self, key: str | None) -> bool:
         return self.active and key is not None and key == self.owner
 
+    def close_code(self, game_id: str | None) -> int:
+        """Code de fermeture d'un onglet qui suivait la partie `game_id` (FON-13)."""
+        cut_id, code = self._last_cut
+        return code if game_id is not None and game_id == cut_id else CLOSE_FORBIDDEN
+
     def is_current(self, game_id: str | None, key: str | None) -> bool:
         """Vrai si la connexion (partie suivie, clé du joueur) concerne la partie en cours
         et appartient à son propriétaire. Vérifié à chaque envoi et à chaque action reçue."""
@@ -368,7 +382,7 @@ class GameSession:
             self.human = HumanProvider(
                 settings.HUMAN_TIMEOUT_S, on_change=self._notify,
                 max_consecutive_timeouts=max_human_timeouts(),
-                on_inactive=lambda: self._abandon_if_current(gen, "joueur inactif"),
+                on_inactive=lambda: self._abandon_if_current(gen, "joueur inactif", CLOSE_INACTIVE),
             )
             engine = self.engine
             cost_tracker = None if settings.FAKE_AI else RoundCostTracker(lambda: engine.state.cycle)
@@ -392,7 +406,7 @@ class GameSession:
             self._arm_idle_timer()
             # Et quoi qu'il arrive, elle ne dure pas indéfiniment.
             self._max_timer = threading.Timer(max_game_duration_s(), self._abandon_if_current,
-                                              args=(gen, "durée maximale atteinte"))
+                                              args=(gen, "durée maximale atteinte", CLOSE_MAX_DURATION))
             self._max_timer.daemon = True
             self._max_timer.start()
         return True
@@ -450,6 +464,7 @@ class GameSession:
     def _purge_if_current(self, gen) -> None:
         with self._lock:
             if gen is self._gen and not self.running:
+                self._last_cut = (self.game_id, CLOSE_ERASED)
                 self._purge()
 
     # --- présence du client -------------------------------------------------
@@ -492,11 +507,12 @@ class GameSession:
             self._max_timer.cancel()
             self._max_timer = None
 
-    def _abandon_if_current(self, gen, reason: str) -> None:
+    def _abandon_if_current(self, gen, reason: str, close_code: int) -> None:
         """Abandonne la partie si c'est toujours celle identifiée par `gen`
         (durée maximale atteinte, joueur inactif)."""
         with self._lock:
             if gen is self._gen and self.running:
+                self._last_cut = (self.game_id, close_code)  # avant de fermer les onglets
                 self._abandon_locked(reason)
 
     def _abandon_if_idle(self, gen) -> None:
@@ -590,7 +606,7 @@ class GameSession:
         )
 
     def _close_group(self, group: str) -> None:
-        """Demande aux sockets d'une partie remplacée de se fermer (code 4403)."""
+        """Demande aux sockets d'une partie remplacée ou effacée de se fermer (voir close_code)."""
         loop = self.loop
         if loop is None or loop.is_closed():
             return

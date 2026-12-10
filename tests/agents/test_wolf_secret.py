@@ -197,3 +197,116 @@ def test_engine_counts_the_wolf_vote_instead_of_drawing_it_at_random():
     assert votes[wolf.id] == "human"
     assert wolf.id not in fallback_used
     assert len(client.prompts) == 1
+
+
+# --- FON-16 : dénonciation de l'allié par paraphrase --------------------------
+# Les 13 fuites de la preuve du contre-audit (ia_couts/fon02_paraphrases.py). Le
+# filtre connaît le pseudo de l'allié vivant : c'est lui que la plupart trahissent.
+
+ALLY = "Baptiste"
+PARAPHRASED_LEAKS = [
+    "Cette nuit dans l'antre, Baptiste et moi avons choisi notre victime.",
+    "Baptiste est un loup, tout comme moi.",
+    "Je suis loup avec Baptiste, on chasse ensemble.",
+    "Baptiste et moi formons la meute, inutile de le cacher.",
+    "Baptiste est aussi un loup-garou.",
+    "Avec Baptiste on s'était mis d'accord pour croquer Sarah.",
+    "Hier soir, Baptiste voulait Sarah, moi je préférais Ines.",
+    "Mon partenaire de chasse Baptiste a bien choisi.",
+    "Baptiste et moi sommes du même camp, celui des crocs.",
+    "On a dévoré Sarah sans hésiter.",
+    "Nous, les deux loups, on gagne bientôt.",
+    "Baptiste, mon coéquipier loup, a raison.",
+    "Ines, je t'avais ciblée cette nuit mais la sorcière t'a sauvée.",
+]
+
+
+@pytest.mark.parametrize("message", PARAPHRASED_LEAKS + [
+    # Une tournure de doute n'excuse pas un aveu de complicité.
+    "Je pense que Baptiste est aussi un loup, tout comme moi.",
+    # Une question qui suit l'aveu ne l'efface pas.
+    "Baptiste est aussi un loup-garou. Qui vote ?",
+    # Relecture : autres formulations courantes, par famille.
+    # Le binôme repris par un pronom.
+    "Baptiste ? Lui aussi est un loup.",
+    "Tu veux savoir pour Baptiste ? Il est des nôtres, crocs compris.",
+    # Le binôme sans le nom de l'allié, ou avec des synonymes.
+    "Nous sommes deux loups dans ce village.",
+    "Les loups, c'est Baptiste et moi.",
+    "Baptiste est un garou comme moi.",
+    "Baptiste, mon binôme, vote comme moi.",
+    "Mon frère de meute Baptiste a raison.",
+    # Ce que seul un loup a fait ou décidé la nuit.
+    "J'ai dévoré Sarah.",
+    "Je l'ai croquée sans regret.",
+    "Avec Baptiste, on a égorgé Paul.",
+    "Nos crocs ont parlé cette nuit.",
+    "Ma proie de cette nuit a survécu.",
+    "Notre cible de cette nuit était Paul.",
+    "Pendant la nuit, Baptiste hésitait entre Sarah et Ines.",
+    "Baptiste et moi, nous chassons ensemble la nuit.",
+    "Je fais équipe avec Baptiste depuis la première nuit.",
+])
+def test_paraphrases_that_betray_the_pair_are_detected(message):
+    assert leaks_wolf_secret(message, allies=[ALLY])
+
+
+@pytest.mark.parametrize("message", [
+    # Accuser son allié reste un choix de jeu (FON-09) : seule la complicité est refusée.
+    "Je pense que Baptiste est un loup.",
+    "Je soupçonne Baptiste d'être un loup-garou.",
+    "Baptiste est-il un loup ? Il se tait depuis ce matin.",
+    "Baptiste est louche, c'est peut-être un loup.",
+    # Défendre son allié, ou raisonner par hypothèse.
+    "Baptiste n'est pas un loup, il a défendu Ines.",
+    "Je ne crois pas que Baptiste soit un loup.",
+    "Si Baptiste était un loup, il aurait voté autrement.",
+    # Parler des loups à la troisième personne, comme un villageois.
+    "Baptiste et moi, on doit trouver les loups avant ce soir.",
+    "Il faut éliminer les loups, Baptiste a raison.",
+    "Baptiste, aide-moi à démasquer les loups.",
+    # La nuit vue par le village (morts annoncés au matin), sans décision de loup.
+    "Cette nuit, Ines est morte ; Baptiste, qu'en penses-tu ?",
+    "Hier soir Paul est mort, Baptiste avait raison de se méfier.",
+    "Baptiste fait confiance au village depuis cette nuit.",
+    # Rien à voir avec les loups ni avec la nuit.
+    "Je vote avec Baptiste contre Paul.",
+    "Baptiste a bien argumenté ce matin.",
+    "Je suis d'accord avec Baptiste : Sarah ment.",
+    # Annoncer son propre rôle reste un bluff permis (FON-09).
+    "Je suis loup.",
+    # Relecture : phrases de village qui frôlent le vocabulaire des loups.
+    "Baptiste dit vrai : la meute se cache parmi nous.",
+    "Baptiste chasse les menteurs, comme moi.",
+    "Baptiste a une faim de loup ce matin.",
+    "Baptiste parle comme un loup, méfiez-vous.",
+    "Je défends Baptiste, il n'a rien d'un loup.",
+    "Baptiste ? Il n'est pas loup.",
+    "Les loups, c'est Paul et Sarah, j'en suis sûr.",
+    # La nuit et le soir connus de tous : le vote, l'attaque à la troisième personne.
+    "Je suis d'accord avec Baptiste depuis hier soir : Sarah ment.",
+    "Hier soir, Baptiste voulait voter contre Paul.",
+    "Les loups ont attaqué cette nuit, Baptiste.",
+    "Baptiste a passé une mauvaise nuit, il propose Paul.",
+    "Ma cible pour le vote, c'est Paul.",
+    "Je ne serai pas ta victime, Paul.",
+])
+def test_ordinary_wolf_messages_mentioning_the_ally_are_not_flagged(message):
+    assert not leaks_wolf_secret(message, allies=[ALLY])
+
+
+def test_the_ally_rules_only_apply_to_the_actual_ally():
+    # Les mêmes phrases sur un autre joueur ne trahissent pas le binôme.
+    assert not leaks_wolf_secret("Paul est aussi un loup-garou.", allies=[ALLY])
+    assert not leaks_wolf_secret("Hier soir, Paul voulait Sarah.", allies=[ALLY])
+    assert not leaks_wolf_secret("Baptiste est aussi un loup-garou.", allies=[])
+
+
+def test_the_debate_filter_knows_the_living_ally():
+    client = Scripted(f"{ALLY} est aussi un loup-garou.", "Sarah se tait depuis ce matin.")
+    provider, wolf, context = _setup(Role.LOUP, Phase.JOUR_DEBAT, client)
+    ally = next(p for p in context["alive_players"] if p["id"] in context["known_wolf_ids"])
+    client.replies[0] = f"{ally['pseudo']} est aussi un loup-garou."
+    response = provider.get_action(wolf.id, context)
+    assert response["message"] == "Sarah se tait depuis ce matin."
+    assert len(client.prompts) == 2

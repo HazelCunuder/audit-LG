@@ -44,13 +44,16 @@ class CompletionClient(Protocol):
 _NIGHT = r"(cette nuit|la nuit derniere|hier soir)"
 _WE = r"(nous avons|on a|et moi avons)"
 _NIGHT_VERBS = r"(choisi|designe|tue|cible|vise|attaque)"
+# Actions de nuit d'un loup, à la première personne du singulier (« je t'avais ciblée »).
+_NIGHT_ACTS = r"(cible|vise|choisi|designe|attaque|devore|croque|mange)\w*"
 _WOLF_SECRET_PATTERNS = [
     re.compile(p) for p in (
         r"\bantre\b",
         r"\bsalon (des loups|prive|secret)\b",
-        r"\b(mon|ma|notre) (allie|alliee|complice|acolyte)\b",
-        r"\b(notre|nos) (victime|victimes|proie|proies)\b",
-        rf"\b{_WE} (devore|mange)\b",
+        r"\b(mon|ma|notre) (allie|alliee|complice|acolyte|binome)\b",
+        r"\b(notre|nos|ma|mes) (victime|victimes|proie|proies)\b",
+        r"\b(nos|mes) crocs\b",
+        rf"\b{_WE} (devore|mange|egorge|croque)",
         # Verbes ambigus (« on a choisi de voter… ») : suspects seulement avec la nuit,
         # dans la même phrase.
         rf"\b{_NIGHT}\b[^.!?]{{0,60}}\b{_WE} {_NIGHT_VERBS}\b",
@@ -58,11 +61,57 @@ _WOLF_SECRET_PATTERNS = [
         # Révélation du binôme. Annoncer son propre rôle, même vrai, reste permis :
         # c'est un bluff que personne ne peut vérifier (FON-09). Dénoncer aussi son
         # allié n'est pas un bluff, c'est la fuite classique d'une IA.
-        r"\b(nous sommes|on est|nous etions|on etait) (les |des |tous les deux )?loups?\b",
+        r"\b(nous sommes|on est|nous etions|on etait) (les |des |tous les deux |les deux |deux )?loups?\b",
         r"\bet moi,? (sommes|on est|etions|on etait) (les |des )?loups?\b",
         r"\b(est|sont|etait|etaient) (un |une |des )?loups? comme moi\b",
+        # FON-16 : paraphrases du binôme et de la nuit, sans le nom de l'allié.
+        r"\b(nous|on),? les (deux )?loups\b",
+        r"\b(est|sont|etait|etaient)\b[^.!?]{0,25}\b(loups?(-garous?)?|garous?),? (tout )?comme moi\b",
+        r"\bles loups,? (c'est|ce sont)\b[^.!?]{0,40}\b(et|avec) moi\b",
+        r"\b(partenaire|coequipier|camarade|complice|frere|soeur)s? (de chasse|de meute|loups?)\b",
+        # Ce que seul un loup a pu faire, au singulier (« j'ai dévoré Sarah »).
+        r"\b(j'ai|je l'ai|je les ai|on l'a|on les a|nous l'avons) (devore|croque|egorge|mordu)",
+        rf"\b(notre|nos|ma|mes) cibles? (de |d')?{_NIGHT}",
+        rf"\b{_NIGHT},? (notre|nos|ma|mes) cibles?\b",
+        rf"\b(je|j)\b[^.!?]{{0,30}}\b{_NIGHT_ACTS}[^.!?]{{0,40}}\b{_NIGHT}\b",
+        rf"\b{_NIGHT}\b[^.!?]{{0,40}}\b(je|j)\b[^.!?]{{0,30}}\b{_NIGHT_ACTS}",
     )
 ]
+
+# FON-16 : avec le pseudo de l'allié vivant, une phrase le trahit si elle l'associe
+# au vocabulaire des loups (« Baptiste est aussi un loup-garou », « Baptiste et moi
+# formons la meute ») ou à la nuit (« Hier soir, Baptiste voulait Sarah ») : un
+# villageois ne sait rien de ce qui se passe la nuit. L'accuser reste un choix de
+# jeu (FON-09) : une phrase de doute, une question, ou les loups désignés à la
+# troisième personne (« trouver les loups »), une négation ou une hypothèse ne sont
+# pas des aveux.
+# « Chasser » n'en fait pas partie : « Baptiste chasse les menteurs » est une phrase
+# de village ; il ne trahit qu'avec la nuit (« nous chassons ensemble la nuit »).
+_WOLF_WORDS = re.compile(
+    r"\b(loups?|loups?-garous?|garous?|lycan\w*|meute|crocs?|devor\w*|croqu\w*|egorg\w*)\b"
+)
+_NIGHT_WORDS = re.compile(r"\b(cette nuit|la nuit|nuit derniere|chaque nuit|premiere nuit|hier soir)\b")
+# Ce qu'un loup a voulu ou fait la nuit : sans ces verbes, « Hier soir Paul est mort,
+# Baptiste avait raison » reste une phrase de village ordinaire. « D'accord » seul
+# non plus (« d'accord avec Baptiste depuis hier soir ») : il faut s'être « mis d'accord ».
+_NIGHT_DECISIONS = re.compile(
+    rf"\b(voul\w*|prefer\w*|propos\w*|hesit\w*|chass\w*|equipe|(mis|mettre|mettons|met) d'accord|{_NIGHT_ACTS})"
+)
+# Ce que tout le village sait de la nuit : le vote public, parfois le soir (« Hier
+# soir, Baptiste voulait voter contre Paul »), et l'attaque racontée à la troisième
+# personne (« Les loups ont attaqué cette nuit, Baptiste »).
+_PUBLIC_NIGHT = re.compile(r"\b(vot\w*|(les|des) loups)\b")
+# « Il », « lui » ou « elle » en tête de phrase reprennent l'allié nommé juste avant
+# (« Baptiste ? Lui aussi est un loup. »).
+_ALLY_PRONOUN = re.compile(r"(lui|il|elle)\b")
+_ACCUSATION = re.compile(
+    r"\?|\b(je (pense|crois|soupconne|trouve|sens|dirais|doute)|j'?accuse|on dirait|"
+    r"serait|pourrait|peut-etre|doit etre|suspect\w*|soupcon\w*|louche|"
+    r"(les|aux|des) loups|parmi nous|comme un loup|mefi\w*|(faim|froid) de loup|"
+    # Défendre son allié (« Baptiste n'est pas un loup ») ou raisonner par hypothèse
+    # (« Si Baptiste était un loup… ») : un loup qui joue, pas un aveu.
+    r"pas|jamais|rien d|aucun\w*|si\b[^.!?]{0,25}\b(etait|etaient|est))\b"
+)
 WOLF_LEAK_RETRY_INSTRUCTION = (
     "Ton message précédent n'a pas été publié : il révélait des secrets des loups "
     "(antre, concertation ou cible de la nuit, allié). Réécris-le sans en parler, "
@@ -84,12 +133,35 @@ def _bare(text: str) -> str:
     return " ".join(re.sub(r"[^\w\s-]", " ", _normalize(text)).split())
 
 
-def leaks_wolf_secret(message: str | None) -> bool:
-    """Le message public d'un loup trahit-il le salon ou la nuit des loups ? (FON-02)"""
+def _names_ally(sentence: str, allies: list[str]) -> bool:
+    return any(re.search(rf"(?<!\w){re.escape(a)}(?!\w)", sentence) for a in allies if a)
+
+
+def _betrays_ally(sentence: str) -> bool:
+    """La phrase (normalisée), qui désigne un allié, l'associe-t-elle aux loups ou à la nuit ?"""
+    if _NIGHT_WORDS.search(sentence) and _NIGHT_DECISIONS.search(sentence) and not _PUBLIC_NIGHT.search(sentence):
+        return True
+    return bool(_WOLF_WORDS.search(sentence)) and not _ACCUSATION.search(sentence)
+
+
+def leaks_wolf_secret(message: str | None, allies: list[str] | tuple[str, ...] = ()) -> bool:
+    """Le message public d'un loup trahit-il le salon ou la nuit des loups ? (FON-02, FON-16)
+
+    `allies` : pseudos des loups alliés encore vivants. Sans eux, seules les
+    tournures générales sont reconnues."""
     if not message:
         return False
     text = _normalize(message)
-    return any(p.search(text) for p in _WOLF_SECRET_PATTERNS)
+    if any(p.search(text) for p in _WOLF_SECRET_PATTERNS):
+        return True
+    names = [_normalize(a) for a in allies]
+    previous_names_ally = False
+    for sentence in re.split(r"(?<=[.!?;…])\s+", text):
+        names_ally = _names_ally(sentence, names)
+        if (names_ally or (previous_names_ally and _ALLY_PRONOUN.match(sentence))) and _betrays_ally(sentence):
+            return True
+        previous_names_ally = names_ally
+    return False
 
 # Description en français de chaque type d'action, à côté de la valeur exacte
 # attendue dans "type" : le prompt recevait sinon une liste Python brute
@@ -314,11 +386,17 @@ class AIActionProvider:
         return public + expected + wolf_warning
 
     @staticmethod
+    def _ally_pseudos(context: dict) -> list[str]:
+        """Pseudos des loups alliés encore vivants (FON-16)."""
+        allies = set(context.get("known_wolf_ids") or [])
+        return [p["pseudo"] for p in context.get("alive_players") or [] if p["id"] in allies]
+
+    @staticmethod
     def _is_public_wolf_leak(response: dict, context: dict) -> bool:
         return (
             context.get("self_role") == Role.LOUP.value
             and context.get("phase") in DAY_PHASES
-            and leaks_wolf_secret(response.get("message"))
+            and leaks_wolf_secret(response.get("message"), AIActionProvider._ally_pseudos(context))
         )
 
     @staticmethod

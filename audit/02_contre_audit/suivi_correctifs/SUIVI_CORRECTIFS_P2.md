@@ -17,6 +17,50 @@ Aucun pour l'instant.
 
 Les commits sont listés du plus récent au plus ancien. Chaque entrée reprend le message de commit, puis le détail.
 
+### `fix(FON-16): detect paraphrased betrayal of the wolf ally`
+
+**Problème.** Le filtre anti-fuite de FON-02 ne reconnaissait que quelques tournures précises. Sur les 13 fuites de la preuve du contre-audit, il en laissait passer 11 ([FON-16](../RAPPORT_CONTRE_AUDIT.md#fon-16)), par exemple « Baptiste est aussi un loup-garou » ou « Hier soir, Baptiste voulait Sarah, moi je préférais Ines ». Un loup IA pouvait ainsi dénoncer son allié en public, et avec lui l'humain s'il est loup.
+
+**Options étudiées.**
+- *Ne plus rappeler le nom de l'allié dans le prompt de jour* (première piste de la fiche) : écartée. Un loup qui ignore qui est son allié risque de voter contre lui ou de mal défendre son camp ; connaître son partenaire est le cœur du rôle.
+- *Reconnaître la dénonciation de l'allié* : retenue. Le filtre connaît le pseudo de l'allié vivant et examine chaque phrase.
+
+**Changements.**
+
+| Zone | Fichiers | Changement |
+|---|---|---|
+| Filtre, allié nommé | `agents/provider.py` | `leaks_wolf_secret(message, allies)` : une phrase qui associe un allié vivant au vocabulaire des loups (loup, loup-garou, garou, meute, crocs, dévorer, croquer, égorger) est refusée, ou à une décision de nuit (« hier soir, Baptiste **voulait** Sarah », « nous chassons ensemble la nuit », « il hésitait pendant la nuit »). Un pronom en tête de phrase reprend l'allié nommé juste avant (« Baptiste ? Lui aussi est un loup. »). Les pseudos des alliés viennent du contexte (`known_wolf_ids`). |
+| Accuser reste permis | `agents/provider.py` | Pas un aveu : une accusation ou un doute (« je pense », « je soupçonne », « peut-être », une question), les loups désignés à la troisième personne (« trouver les loups »), une négation (« Baptiste n'est pas un loup », « il n'a rien d'un loup »), une hypothèse (« si Baptiste était un loup »), une comparaison (« parle comme un loup »), les expressions courantes (« faim de loup », « la meute se cache parmi nous »). La nuit connue de tous ne compte pas comme une décision de loup : le vote (« hier soir, Baptiste voulait voter contre Paul ») et l'attaque à la troisième personne (« les loups ont attaqué cette nuit »). Accuser ou défendre son allié reste un choix de jeu (FON-09). |
+| Filtre, tournures générales | `agents/provider.py` | « nous, les deux loups », « nous sommes deux loups », « les loups, c'est Baptiste et moi », « partenaire de chasse », « coéquipier loup », « frère de meute », « mon binôme », « est aussi un loup (ou un garou), tout comme moi », et ce que seul un loup a fait la nuit : « je t'avais ciblée cette nuit », « j'ai dévoré Sarah », « je l'ai croquée », « on a égorgé Paul », « ma proie », « nos crocs », « notre cible de cette nuit ». Elles priment sur l'exemption des accusations : un « je pense » n'excuse pas un aveu de complicité. |
+| Tests | `tests/agents/test_wolf_secret.py` | Les 13 fuites de la preuve, 2 variantes et 16 autres formulations courantes (pronom, synonymes, actions de nuit) ; 31 messages légitimes d'un loup qui cite son allié, dont les expressions courantes et la nuit connue de tous ; règles limitées au véritable allié ; filtre du débat branché sur l'allié vivant. |
+
+**Cohérence du jeu.** Le loup IA connaît toujours son allié et peut l'accuser, le défendre, voter avec lui ou parler de la nuit vue par le village (« cette nuit, Ines est morte »). Seule la complicité avouée est refusée, avec la seconde chance déjà prévue par FON-02.
+
+**Tests.**
+- 986 tests `pytest`, verts en local et dans les conditions de la CI ; `ruff check` sans remarque.
+- Preuve `fon02_paraphrases.py` (contre-audit) : 2 fuites filtrées sur 13 avant, 13 sur 13 après, en passant le pseudo de l'allié.
+- Fausses alertes sur un échantillon de 18 messages réalistes d'un loup qui cite son allié : 0. Une première version en déclenchait 5, toutes corrigées :
+  - 2 sur la nuit vue par le village (« Hier soir Paul est mort, Baptiste avait raison… ») : la règle de nuit demande maintenant une décision de loup ;
+  - 3 sur la défense de l'allié (négation, hypothèse).
+- Preuves rejouées sans changement : `agents_sorties_non_controlees.py`, `fon09_regles_revelation.py`.
+
+**Relecture : autres formulations courantes.** Les 13 phrases de la preuve ne suffisent pas à juger un filtre à base de tournures. Trois échantillons supplémentaires, regroupés par famille (pronom, binôme, synonymes, actions de nuit au singulier ; expressions courantes, vote du soir, nuit vue par le village) :
+
+| Échantillon | Rôle | Aveux détectés | Fausses alertes |
+|---|---|---|---|
+| Travail (26 aveux, 28 messages légitimes) | réglage du filtre | 11 → 26 | 4 → 0 |
+| Contrôle (16 et 16), écrit après le réglage | mesure, puis réglage | 16 | 3 → 0 |
+| Seconde mesure (11 et 11), écrite ensuite | mesure seule | 9 | 0 |
+
+Les 3 fausses alertes du contrôle (« il n'a rien d'un loup », « les loups ont attaqué cette nuit, Baptiste », « parle comme un loup ») ont révélé des familles oubliées, corrigées ensuite. Les deux aveux de la seconde mesure qui passent encore figurent dans les limites. Les cas représentatifs de chaque famille sont dans les tests.
+
+**Limites connues.**
+- Le filtre reste une liste de tournures : un aveu formulé autrement (« Baptiste partage mon secret, vous voyez ce que je veux dire ») peut passer. La consigne du prompt reste la première protection, et un modèle de modération ([SEC-14](../RAPPORT_CONTRE_AUDIT.md#sec-14)) pourrait compléter.
+- Une négation ou une question dans la phrase de l'aveu l'exempte (« Baptiste est aussi un loup, ne le répétez pas ») : c'est le prix pour laisser un loup défendre son allié.
+- L'analyse se fait phrase par phrase : un aveu coupé par une question (« Les loups ? Baptiste et moi, voilà. ») ou seulement allusif (« cette nuit il a failli nous échapper ») passe.
+- Le vote public exempte la règle de nuit : « Hier soir, Baptiste voulait voter Paul » est permis, et donc aussi un aveu qui mêlerait la nuit et le vote dans la même phrase.
+- La preuve `fon02_paraphrases.py` appelle le filtre sans pseudo d'allié : une fois fusionnée, elle doit passer `allies=["Baptiste"]` pour refléter le jeu réel.
+
 ### `fix(FON-17): keep the wolf vote when its message leaks`
 
 **Problème.** Le filtre anti-fuite des loups (FON-02) s'appliquait au débat **et** au vote ([FON-17](../RAPPORT_CONTRE_AUDIT.md#fon-17)). Or le message d'un vote n'est jamais publié : `collect_votes` (`engine/day.py`) ne garde que l'action. Un loup IA qui votait correctement, mais dont le message était jugé révélateur, était donc relancé pour rien : un appel et jusqu'à 20 s de plus. Et si la relance échouait (fournisseur en panne, budget atteint, JSON invalide), l'exception faisait renvoyer `None` : le vote valide de la première réponse était perdu, et le moteur en tirait un au sort.

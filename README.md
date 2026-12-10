@@ -9,7 +9,7 @@ Projet réalisé dans le cadre de la formation Simplon.
 ## Principe
 
 - **Rôles** : Loup, Villageois, Sorcière.
-- **Déroulé** : nuit (les loups choisissent une victime, la sorcière soigne ou empoisonne) → jour (débat libre, puis vote d'élimination) → victoire quand un camp est éliminé.
+- **Déroulé** : nuit (les loups choisissent une victime, la sorcière soigne ou empoisonne) → jour (débat libre, puis vote d'élimination) → les villageois gagnent quand plus aucun loup n'est vivant ; les loups gagnent dès qu'ils sont strictement plus nombreux que les autres joueurs vivants (jamais à égalité). Règle validée par le studio le 9 décembre 2026.
 - **« L'IA propose, le moteur valide »** : les agents répondent en JSON, mais seul le moteur de jeu (côté serveur) modifie l'état de la partie, après validation. Une réponse invalide, trop lente ou en erreur déclenche un repli : la partie ne reste jamais bloquée.
 - Le joueur humain dispose d'un délai (60-90 s) avec décompte à l'écran ; au-delà, un repli joue à sa place.
 
@@ -77,7 +77,9 @@ Toutes sont décrites dans `.env.example`.
 | `DATABASE_URL` | Base PostgreSQL du suivi des coûts (vide = `db.sqlite3` local) |
 | `DJANGO_SUPERUSER_USERNAME` / `DJANGO_SUPERUSER_PASSWORD` / `DJANGO_SUPERUSER_EMAIL` | Compte de l'admin, créé au build par `manage.py ensure_admin` s'il n'existe pas ; mot de passe de 12 caractères minimum, identifiant non évident (pas `admin`, `root`…) |
 | `SECURE_HSTS_SECONDS` | Durée HSTS hors DEBUG (3600 par défaut) ; à passer à `31536000` (1 an) une fois le HTTPS vérifié en production (`docs/exploitation.md`) |
-| `PRIVACY_CONTACT_EMAIL` | Contact affiché sur la page de confidentialité |
+| `PRIVACY_CONTACT_EMAIL` | Contact pour exercer ses droits, affiché sur la page de confidentialité ; **obligatoire en production** (`game.E001`) |
+| `LEGAL_PUBLISHER` / `LEGAL_PUBLISHER_ADDRESS` / `LEGAL_PUBLICATION_DIRECTOR` | Éditeur, adresse et directeur de la publication, affichés sur `/mentions-legales/` ; **obligatoires en production** : vides, ils font échouer le build (`game.E001`) |
+| `MINIMUM_AGE` | Âge minimum affiché sur l'accueil et sur la page de confidentialité (15 ans, décision du studio) |
 | `FAKE_AI` / `FAKE_AI_DELAY_S` | `1` pour une IA scriptée locale, et son délai de réponse simulé (0,4 s) |
 | `HUMAN_TIMEOUT_S` | Délai laissé à l'humain pour agir (75 s) |
 | `DEBATE_DURATION_S` | Durée maximale du débat de jour (180 s ; il s'arrête avant, après 2 tours de parole par joueur) |
@@ -89,7 +91,7 @@ Toutes sont décrites dans `.env.example`.
 
 ## Suivi des coûts (admin)
 
-Les jetons consommés par manche sont consultables dans l'admin Django, en lecture seule : <http://127.0.0.1:8000/admin/> (en production : `https://<hôte>/admin/`).
+Les jetons consommés par manche sont consultables dans l'admin Django, en lecture seule : <http://127.0.0.1:8000/admin/> en local. En production, l'admin est à `https://<hôte>/<DJANGO_ADMIN_URL>/`, jamais sur `/admin/`.
 
 ```bash
 python manage.py createsuperuser   # en local
@@ -106,7 +108,7 @@ pip install -r requirements-dev.txt
 pytest                      # toute la suite : moteur, agents, front et suivi des coûts
 ```
 
-`pytest` lance les 259 tests (`tests/`, `game/tests/`, `monitoring/tests/`) grâce à `pytest-django`.
+`pytest` lance toute la suite (`tests/`, `game/tests/`, `monitoring/tests/`, plus de 900 tests) grâce à `pytest-django`. Pour reproduire la CI, lancer `FAKE_AI=1 pytest` depuis un clone sans `.env`.
 
 ## Déploiement
 

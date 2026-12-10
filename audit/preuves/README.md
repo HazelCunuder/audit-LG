@@ -62,6 +62,7 @@ python audit/preuves/scripts/qual08_selecteur_role.py              # capture qua
 | `verifications_complementaires.py` | SEC-02, RGPD-04, FON-06, FON-03, COUT-05, PERF-01, QUAL-07 | Contrôles ciblés : propriétaire conservé, personnalités figées, client sans clé, contraste du bandeau |
 | `qual03_tests_mutation.py` | QUAL-03, FON-01 | Bugs volontaires injectés dans une copie du code : lesquels les tests détectent-ils ? |
 | `qual08_selecteur_role.py` | QUAL-08 | Libellés du sélecteur de rôle qui débordent selon la largeur |
+| `qual26_fil_incremental.py [chemin de Chromium]` | QUAL-26 | Nœuds retirés et ajoutés dans le fil du village pendant une partie (serveur local, IA scriptée) |
 | `llm_reel_injection_ai_act.py` | AI Act, FON-02 | Injection de prompt résistée, IA qui reconnaît sa nature (2 appels réels) |
 | `cout02_sortie_reelle.py [--openrouter]` | COUT-02 | Jetons produits par chaque modèle configuré pour un même tour de débat, raisonnement compris (1 appel réel par modèle) |
 | `cout03_taille_prompt.py` | COUT-03 | Taille du prompt système par rôle et personnalité, et taille de l'historique envoyé à une IA jour après jour sur une partie longue de 8 jours (aucun appel réseau) |

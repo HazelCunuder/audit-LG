@@ -1,0 +1,20 @@
+# Sorties de référence des constats ajoutés le 9 décembre 2026 (branche feat/correction-alex, commit 06aa388)
+=================== sec10_limite_ip_proxy
+visiteur 1 (198.51.100.1, personne différente) → /jouer/
+visiteur 2 (198.51.100.2, personne différente) → /jouer/
+visiteur 3 (198.51.100.3, personne différente) → /jouer/
+visiteur 4 (198.51.100.4, personne différente) → /?erreur=limite
+[FAILLE CONFIRMÉE] le 4e visiteur de l'heure est refusé alors qu'il n'a lancé aucune partie : un seul visiteur qui lance 3 parties bloque tout le site pendant une heure
+Avec --proxy-headers, X-Forwarded-For « 1.2.3.4, 198.51.100.66 » → Daphne retient 1.2.3.4
+[FAILLE CONFIRMÉE] avec --proxy-headers, l'adresse retenue est celle choisie par le client : la limite est contournable
+=================== sec11_pseudo_antislash
+pseudo 'Alex' (accepté à l'accueil : True) : 15 appels facturés, 0 réponses valides jetées, 10 messages d'IA publiés
+pseudo 'Alex\\' (accepté à l'accueil : True) : 13 appels facturés, 13 réponses valides jetées, 0 messages d'IA publiés
+[FAILLE CONFIRMÉE] avec ce pseudo, toutes les réponses des IA sont jetées : aucune IA ne parle, votes et actions de nuit tirés au sort, appels quand même facturés
+pseudo 'x\g<0>' : message affiché « Je soupçonne xhuman. »
+[FAILLE CONFIRMÉE] l'identifiant interne « human » atteint le chat
+=================== fon11_duree_phase_sorciere
+soin restant=True  poison restant=True  : « Nuit — la sorcière » affiché 0.60 s, puis « Sarah est mort cette nuit. »
+soin restant=True  poison restant=False : « Nuit — la sorcière » affiché 0.30 s, puis « Sarah est mort cette nuit. »
+soin restant=False poison restant=False : « Nuit — la sorcière » affiché 0.00 s, puis « Sarah est mort cette nuit. »
+[FAILLE CONFIRMÉE] à décisions identiques, la durée de la phase de la sorcière indique combien de potions il lui reste

@@ -106,6 +106,8 @@ Exploitation en production (adresse de l'admin, coupe-circuit IA, export de la b
 ```bash
 pip install -r requirements-dev.txt
 pytest                      # toute la suite : moteur, agents, front et suivi des coûts
+ruff check .                # style
+mypy                        # types (configuration et dette connue dans mypy.ini)
 ```
 
 `pytest` lance toute la suite (`tests/`, `game/tests/`, `monitoring/tests/`, plus de 900 tests) grâce à `pytest-django`. Pour reproduire la CI, lancer `FAKE_AI=1 pytest` depuis un clone sans `.env`.

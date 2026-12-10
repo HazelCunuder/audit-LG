@@ -1,6 +1,10 @@
 -r requirements.txt
-# Outils de développement (non installés en production).
-pytest
-pytest-django
-ruff
-pip-audit
+# Outils de développement (non installés en production). Versions figées (SEC-20) :
+# une nouvelle version de ruff ou de pytest ne doit pas faire changer la CI d'un jour
+# à l'autre. Dependabot propose les mises à jour chaque semaine.
+pytest==9.2.0
+pytest-django==4.14.0
+ruff==0.17.6
+pip-audit==2.10.1
+mypy==2.4.1
+django-stubs==6.1.3

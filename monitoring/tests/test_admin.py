@@ -59,6 +59,21 @@ class EnsureAdminCommandTests(TestCase):
                 self._run({"DJANGO_SUPERUSER_USERNAME": "boss", "DJANGO_SUPERUSER_PASSWORD": weak})
         self.assertFalse(get_user_model().objects.exists())
 
+    def test_existing_account_with_a_weak_configured_password_fails_the_build(self):
+        # SEC-17 : le compte existait avant SEC-05 ; le build passait sans rien vérifier.
+        get_user_model().objects.create_superuser("boss", "", "1")
+        with self.assertRaises(CommandError):
+            self._run({"DJANGO_SUPERUSER_USERNAME": "boss", "DJANGO_SUPERUSER_PASSWORD": "1"})
+
+    def test_existing_account_is_aligned_on_the_configured_password(self):
+        # SEC-17 : l'ancien mot de passe faible ne doit plus ouvrir l'admin.
+        get_user_model().objects.create_superuser("boss", "", "1")
+        self._run({"DJANGO_SUPERUSER_USERNAME": "boss", "DJANGO_SUPERUSER_PASSWORD": "Lune-rousse-1789!"})
+        user = get_user_model().objects.get(username="boss")
+        self.assertFalse(user.check_password("1"))
+        self.assertTrue(user.check_password("Lune-rousse-1789!"))
+        self.assertTrue(user.is_superuser)
+
     def test_does_nothing_without_credentials(self):
         with mock.patch.dict(os.environ, {}, clear=True):
             call_command("ensure_admin", stdout=StringIO())

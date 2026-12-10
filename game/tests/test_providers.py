@@ -355,6 +355,19 @@ class CircuitBreakerTests(SimpleTestCase):
         self.assertEqual(deadline.seconds, TURN_DEADLINE_S)
 
 
+def provider_env(groq="", openrouter="", groq_models="groq/m", openrouter_models="openrouter/m:free"):
+    """Environnement complet des fournisseurs d'IA pour un test (QUAL-20).
+
+    Clés **et** listes de modèles sont toujours fixées : le résultat ne dépend ni du
+    .env du poste ni des valeurs par défaut des clients, sauf quand un test passe
+    explicitement une liste vide pour vérifier ces valeurs par défaut."""
+    from unittest import mock
+    return mock.patch.dict(os.environ, {
+        "GROQ_API_KEY": groq, "GROQ_MODELS": groq_models,
+        "OPENROUTER_API_KEY": openrouter, "OPENROUTER_MODELS": openrouter_models,
+    })
+
+
 class BuildAIProviderTests(SimpleTestCase):
     """Groq en premier, OpenRouter en secours ; seuls les fournisseurs dont la clé
     est renseignée sont appelés (COUT-05)."""
@@ -364,9 +377,8 @@ class BuildAIProviderTests(SimpleTestCase):
         engine.start("Umberto")
         return engine.state
 
-    def _chain(self, groq="", openrouter=""):
-        from unittest import mock
-        with mock.patch.dict(os.environ, {"GROQ_API_KEY": groq, "OPENROUTER_API_KEY": openrouter}):
+    def _chain(self, **env):
+        with provider_env(**env):
             provider = build_ai_provider(self._state(), fake=False)
         return provider.ai._client._client._client._client  # Monitored → Budgeted → Deadline → fournisseurs
 
@@ -375,12 +387,19 @@ class BuildAIProviderTests(SimpleTestCase):
         self.assertIsInstance(chain, FallbackClient)
         self.assertIsInstance(chain.clients[0], GroqClient)
         self.assertIsInstance(chain.clients[1], OpenRouterClient)
+        self.assertEqual(chain.clients[1].models, ["openrouter/m:free"])
 
     def test_groq_key_only_never_falls_back_to_a_keyless_openrouter(self):
         self.assertIsInstance(self._chain(groq="g"), GroqClient)
 
     def test_openrouter_key_only_uses_openrouter_alone(self):
         self.assertIsInstance(self._chain(openrouter="o"), OpenRouterClient)
+
+    def test_openrouter_key_without_model_list_uses_the_default_models(self):
+        # QUAL-20 : une clé seule suffit, comme pour Groq (en CI, la variable n'existe pas).
+        chain = self._chain(openrouter="o", openrouter_models="")
+        self.assertIsInstance(chain, OpenRouterClient)
+        self.assertEqual(chain.models, list(OpenRouterClient.DEFAULT_MODELS))
 
     def test_blank_key_counts_as_missing(self):
         # « OPENROUTER_API_KEY= » tel que dans .env.example.
@@ -396,7 +415,8 @@ class BuildAIProviderTests(SimpleTestCase):
 
         with self.assertLogs("game.providers", level="ERROR") as logs:
             chain = self._chain()
-        self.assertIn("Aucune clé GROQ_API_KEY ni OPENROUTER_API_KEY", logs.output[0])
+        self.assertIn("Aucun fournisseur d'IA utilisable (Groq : GROQ_API_KEY vide ; "
+                      "OpenRouter : OPENROUTER_API_KEY vide)", logs.output[0])
         chain.session = NoNetwork()
         with self.assertRaises(LLMProviderError):
             chain.complete("s", "u")
@@ -404,14 +424,16 @@ class BuildAIProviderTests(SimpleTestCase):
 
 
 class AIProviderKeysCheckTests(SimpleTestCase):
-    """COUT-05 : l'absence de toute clé est signalée au démarrage en développement,
-    et fait échouer le build de production."""
+    """COUT-05 : l'absence de tout fournisseur utilisable est signalée au démarrage en
+    développement, et fait échouer le build de production. QUAL-20 : le message nomme
+    la variable à corriger."""
 
-    def _ids(self, check, groq="", openrouter="", fake=False, debug=False):
-        from unittest import mock
-        with mock.patch.dict(os.environ, {"GROQ_API_KEY": groq, "OPENROUTER_API_KEY": openrouter}), \
-                self.settings(FAKE_AI=fake, DEBUG=debug):
-            return [message.id for message in check(None)]
+    def _messages(self, check, fake=False, debug=False, **env):
+        with provider_env(**env), self.settings(FAKE_AI=fake, DEBUG=debug):
+            return [(message.id, message.msg) for message in check(None)]
+
+    def _ids(self, check, **kwargs):
+        return [message_id for message_id, _ in self._messages(check, **kwargs)]
 
     def test_development_warns_when_no_provider_key_is_set(self):
         from game.checks import ai_provider_keys_check
@@ -421,13 +443,27 @@ class AIProviderKeysCheckTests(SimpleTestCase):
 
     def test_deploy_fails_when_no_provider_key_is_set(self):
         from game.checks import ai_provider_keys_deploy_check
-        self.assertEqual(self._ids(ai_provider_keys_deploy_check), ["game.E002"])
+        self.assertEqual(self._messages(ai_provider_keys_deploy_check), [(
+            "game.E002",
+            "Aucun fournisseur d'IA utilisable (Groq : GROQ_API_KEY vide ; OpenRouter : OPENROUTER_API_KEY vide).",
+        )])
+
+    def test_message_names_a_missing_model_list_rather_than_an_empty_key(self):
+        # Seuls des routeurs refusés (RGPD-03) : la clé est là, c'est la liste de modèles qui manque.
+        from game.checks import ai_provider_keys_deploy_check
+        messages = self._messages(ai_provider_keys_deploy_check, openrouter="o", openrouter_models="openrouter/free")
+        self.assertEqual(messages, [(
+            "game.E002",
+            "Aucun fournisseur d'IA utilisable (Groq : GROQ_API_KEY vide ; "
+            "OpenRouter : aucun modèle utilisable dans OPENROUTER_MODELS).",
+        )])
 
     def test_silent_with_one_key_or_with_the_scripted_ai(self):
         from game.checks import ai_provider_keys_check, ai_provider_keys_deploy_check
         for check in (ai_provider_keys_check, ai_provider_keys_deploy_check):
             self.assertEqual(self._ids(check, groq="g", debug=True), [])
             self.assertEqual(self._ids(check, openrouter="o", debug=True), [])
+            self.assertEqual(self._ids(check, openrouter="o", openrouter_models="", debug=True), [])
             self.assertEqual(self._ids(check, fake=True, debug=True), [])
 
 

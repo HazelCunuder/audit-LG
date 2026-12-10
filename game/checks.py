@@ -31,16 +31,25 @@ def legal_settings_check(app_configs, **kwargs):
     ]
 
 
-def _no_ai_provider() -> bool:
-    """Vrai quand de vraies IA sont attendues (pas FAKE_AI) sans aucune clé de fournisseur."""
+def ai_provider_problems() -> list[str]:
+    """Pourquoi aucun fournisseur d'IA n'est utilisable, fournisseur par fournisseur.
+
+    Liste vide si l'IA scriptée est active (FAKE_AI) ou si au moins un fournisseur
+    est configuré. Sinon, une ligne par fournisseur, qui nomme la variable à corriger
+    (QUAL-20 : « clé absente » et « aucun modèle » ne se corrigent pas de la même façon).
+    """
     if settings.FAKE_AI:
-        return False
+        return []
     from agents.client import GroqClient, OpenRouterClient
 
-    return not any(cls().configured for cls in (GroqClient, OpenRouterClient))
+    clients = [cls() for cls in (GroqClient, OpenRouterClient)]
+    if any(c.configured for c in clients):
+        return []
+    return [f"{c.__class__.__name__.removesuffix('Client')} : {c.missing_configuration}" for c in clients]
 
 
-_NO_PROVIDER_MSG = "Aucun fournisseur d'IA configuré : GROQ_API_KEY et OPENROUTER_API_KEY sont vides."
+def _no_provider_message(problems: list[str]) -> str:
+    return "Aucun fournisseur d'IA utilisable (" + " ; ".join(problems) + ")."
 
 
 @register()
@@ -50,10 +59,11 @@ def ai_provider_keys_check(app_configs, **kwargs):
     Pas d'erreur ici : elle bloquerait aussi `manage.py test` sur une machine
     sans clé. Une partie lancée quand même affiche le bandeau « IA injoignables ».
     """
-    if not settings.DEBUG or not _no_ai_provider():
+    problems = ai_provider_problems() if settings.DEBUG else []
+    if not problems:
         return []
     return [checks.Warning(
-        _NO_PROVIDER_MSG,
+        _no_provider_message(problems),
         hint="Renseigner au moins GROQ_API_KEY dans .env, ou lancer avec FAKE_AI=1 pour une IA scriptée.",
         id="game.W001",
     )]
@@ -67,10 +77,11 @@ def ai_provider_keys_deploy_check(app_configs, **kwargs):
     échoue au lieu de mettre en ligne un jeu inutilisable. FAKE_AI=1 reste possible
     pour une démonstration sans clé.
     """
-    if not _no_ai_provider():
+    problems = ai_provider_problems()
+    if not problems:
         return []
     return [Error(
-        _NO_PROVIDER_MSG,
+        _no_provider_message(problems),
         hint="Renseigner au moins GROQ_API_KEY dans le dashboard Render (render.yaml).",
         id="game.E002",
     )]

@@ -47,30 +47,38 @@
   }
 
   // ---- Rendu ------------------------------------------------------------
-  function renderLog(container, entries, me) {
-    const key = entries.length + "|" + (entries.length ? entries[entries.length - 1].text : "");
-    if (container.dataset.key === key) return;
-    container.dataset.key = key;
-    const atBottom = container.scrollHeight - container.scrollTop - container.clientHeight < 60;
-    container.replaceChildren();
-    for (const e of entries) {
-      if (e.author === null) {
-        container.append(el("p", "narration", e.text));
-      } else {
-        const mine = e.author_id === me.id;
-        const row = el("p", "rounded-lg px-3 py-1.5 " + (mine ? "msg-mine" : "inset"));
-        if (e.is_ai) {
-          // Marquage des messages générés par une IA (AI Act, art. 50).
-          const badge = el("span", "mr-1", "🤖");
-          badge.setAttribute("role", "img");
-          badge.setAttribute("aria-label", "IA");
-          badge.title = "Message généré par une IA";
-          row.append(badge);
-        }
-        row.append(el("span", "font-display text-ember", e.author + " : "), document.createTextNode(e.text));
-        container.append(row);
-      }
+  function logEntryNode(e, me) {
+    if (e.author === null) return el("p", "narration", e.text);
+    const mine = e.author_id === me.id;
+    const row = el("p", "rounded-lg px-3 py-1.5 " + (mine ? "msg-mine" : "inset"));
+    if (e.is_ai) {
+      // Marquage des messages générés par une IA (AI Act, art. 50).
+      const badge = el("span", "mr-1", "🤖");
+      badge.setAttribute("role", "img");
+      badge.setAttribute("aria-label", "IA");
+      badge.title = "Message généré par une IA";
+      row.append(badge);
     }
+    row.append(el("span", "font-display text-ember", e.author + " : "), document.createTextNode(e.text));
+    return row;
+  }
+
+  const entrySignature = (e) => (e ? (e.author_id || "") + "|" + e.text : "");
+
+  // QUAL-26 : les fils sont des zones aria-live. Les vider puis les reconstruire à
+  // chaque message faisait relire tout le fil par les lecteurs d'écran : seuls les
+  // nouveaux messages sont ajoutés. Le fil n'est reconstruit que si l'historique
+  // reçu ne prolonge plus ce qui est affiché (nouvelle partie, partie effacée).
+  function renderLog(container, entries, me) {
+    const shown = Number(container.dataset.count || 0);
+    const extendsShown = shown <= entries.length && container.dataset.last === entrySignature(entries[shown - 1]);
+    if (extendsShown && shown === entries.length) return;
+    const atBottom = container.scrollHeight - container.scrollTop - container.clientHeight < 60;
+    if (!extendsShown) container.replaceChildren();
+    const fresh = extendsShown ? entries.slice(shown) : entries;
+    container.append(...fresh.map((e) => logEntryNode(e, me)));
+    container.dataset.count = String(entries.length);
+    container.dataset.last = entrySignature(entries[entries.length - 1]);
     if (atBottom || container.dataset.init !== "1") container.scrollTop = container.scrollHeight;
     container.dataset.init = "1";
   }
@@ -236,7 +244,7 @@
     if (s.phase === "terminee" && s.winner) {
       end.classList.remove("hidden"); end.classList.add("flex");
       $("end-emoji").textContent = s.i_won ? "🏆" : "💀";
-      $("end-title").textContent = s.winner_label + " gagnent !";
+      $("end-title").textContent = s.winner_title;
       $("end-text").textContent = s.i_won ? "Ton camp l'emporte. Bravo !" : "Ton camp a perdu cette fois.";
     }
   }

@@ -568,6 +568,13 @@ class PrivacyPageMatchesCodeTests(TestCase):
         self.assertIn("(fin ou abandon de la partie, erreurs)", body)
         self.assertNotIn("(début, fin, erreurs)", body)
 
+    def test_transfer_safeguards_are_not_claimed_as_confirmed(self):
+        """RGPD-09 : aucune confirmation des clauses contractuelles types n'a été obtenue."""
+        body = Client().get("/confidentialite/").content.decode()
+        self.assertNotIn("prévues par les conditions de traitement des données de chaque prestataire", body)
+        self.assertIn("Nous n'avons pas encore obtenu de chaque prestataire la confirmation", body)
+        self.assertIn("OpenRouter ne signe d'accord de traitement des données qu'avec ses clients", body)
+
     def test_legal_notice_does_not_promise_a_tool_that_does_not_exist(self):
         """RGPD-08 a : aucun outil ne permet à l'éditeur d'interrompre une partie."""
         self.assertNotContains(Client().get("/mentions-legales/"), "interrompre une partie")

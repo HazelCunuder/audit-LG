@@ -199,6 +199,8 @@ class GameSession:
         # Clients WebSocket connectés ; sans client, la partie est abandonnée après un délai.
         # Remis à zéro explicitement par start() : il compte les onglets de la partie en cours.
         self.clients: int = 0
+        # Dernière avancée de la partie en cours (QUAL-25), mise à jour par _notify().
+        self.last_progress: float = time.monotonic()
         # Minuteurs (abandon sans client, durée maximale, effacement après la fin) :
         # start() et _run() les annulent explicitement à chaque changement de partie.
         self._idle_timer: threading.Timer | None = None
@@ -315,6 +317,7 @@ class GameSession:
                 on_turn=self._notify,
             )
             self.running = True
+            self.last_progress = time.monotonic()
             threading.Thread(target=self._run, args=(gen, self.engine, provider, stop), daemon=True, name="game-loop").start()
             threading.Thread(target=self._watch, args=(gen,), daemon=True, name="game-watch").start()
             # SEC-02 : sans aucun client connecté (partie lancée sans ouvrir /jouer/),
@@ -480,8 +483,15 @@ class GameSession:
 
     # --- diffusion ----------------------------------------------------------
     def _notify(self) -> None:
-        """Signale un changement d'état : le thread de diffusion se réveille aussitôt."""
+        """Signale un changement d'état : le thread de diffusion se réveille aussitôt.
+        Chaque appel vient d'une avancée de la partie : il sert aussi de témoin de
+        progression pour /healthz/ (QUAL-25)."""
+        self.last_progress = time.monotonic()
         self._dirty.set()
+
+    def stalled_for(self) -> float:
+        """Secondes écoulées depuis la dernière avancée d'une partie en cours, 0 sinon."""
+        return time.monotonic() - self.last_progress if self.running else 0.0
 
     def _watch(self, gen) -> None:
         """Diffuse l'état à chaque changement signalé (QUAL-18), au lieu de le reconstruire

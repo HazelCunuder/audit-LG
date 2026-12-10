@@ -190,6 +190,10 @@ DEBATE_DURATION_S = int(os.environ.get("DEBATE_DURATION_S", "180"))
 # Budget de jetons d'une partie (COUT-01) : au-delà, les IA passent leur tour et le
 # joueur en est informé. Une partie normale en consomme moins de 90 000. 0 = IA muettes.
 AI_TOKEN_BUDGET = env_int("AI_TOKEN_BUDGET", DEFAULT_TOKEN_BUDGET)
+# QUAL-25 : une partie en cours qui n'avance plus depuis ce délai fait répondre 503 à
+# /healthz/, et Render redémarre le service. Bien au-dessus de l'attente légitime la
+# plus longue (délai humain de 75 s, tour d'IA de 40 s au plus avec la relance).
+GAME_STALL_S = env_int("GAME_STALL_S", 300, minimum=60)
 # Sans client WebSocket connecté depuis ce délai, la partie est abandonnée (économise les jetons IA).
 IDLE_ABANDON_S = float(os.environ.get("IDLE_ABANDON_S", "30"))
 PHASE_PAUSE_S = float(os.environ.get("PHASE_PAUSE_S", "2.5"))

@@ -654,11 +654,27 @@ class HealthCheckTests(SimpleTestCase):
 
         # Session factice : modifier la vraie était instable, car le thread d'une partie
         # d'un test précédent pouvait remettre `running` à False en se terminant.
-        with mock.patch("game.views.session", SimpleNamespace(running=True)), \
+        with mock.patch("game.views.session", SimpleNamespace(running=True, stalled_for=lambda: 0.0)), \
                 mock.patch("game.views.threading.enumerate", return_value=[]):
             response = Client().get("/healthz/")
         self.assertEqual(response.status_code, 503)
         self.assertIn("thread de jeu arrêté", response.json()["problemes"][0])
+
+    @override_settings(**FAST, GAME_STALL_S=300)
+    def test_unhealthy_when_a_running_game_no_longer_progresses(self):
+        # QUAL-25 : thread vivant mais bloqué (appel qui ne rend jamais la main) : 200 avant.
+        Client().post("/nouvelle-partie/", WOLF_ALICE)
+        session.last_progress -= 1000  # aucune avancée depuis plus de 16 min
+        response = Client().get("/healthz/")
+        self.assertEqual(response.status_code, 503)
+        self.assertIn("bloquée depuis", response.json()["problemes"][0])
+        session._notify()  # la partie avance de nouveau
+        self.assertEqual(Client().get("/healthz/").status_code, 200)
+
+    def test_a_finished_game_is_never_reported_as_stalled(self):
+        session.abandon()
+        session.last_progress -= 10_000
+        self.assertEqual(Client().get("/healthz/").status_code, 200)
 
     def test_unhealthy_when_the_engine_is_broken(self):
         from unittest import mock

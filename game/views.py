@@ -183,7 +183,8 @@ def healthz(request):
 
     `/` répondait 200 même si le thread de jeu était mort. Ici :
     - le moteur doit savoir créer une partie (imports, règles, distribution des rôles) ;
-    - si une partie est « en cours », son thread de jeu doit être vivant.
+    - si une partie est « en cours », son thread de jeu doit être vivant, et la partie
+      doit avoir avancé depuis moins de GAME_STALL_S secondes (QUAL-25).
     Réponse 503 sinon, pour que Render redémarre le service.
     """
     problems = []
@@ -196,6 +197,10 @@ def healthz(request):
     running = bool(session.running)
     if running and not any(t.name == GAME_LOOP_THREAD and t.is_alive() for t in threading.enumerate()):
         problems.append("partie en cours mais thread de jeu arrêté")
+    # QUAL-25 : un thread vivant mais bloqué (appel qui ne rend jamais la main) passait.
+    stalled = session.stalled_for()
+    if stalled > settings.GAME_STALL_S:
+        problems.append(f"partie en cours bloquée depuis {stalled:.0f} s")
     status = 503 if problems else 200
     return JsonResponse({"status": "ok" if not problems else "erreur", "partie_en_cours": running,
                          "problemes": problems}, status=status)

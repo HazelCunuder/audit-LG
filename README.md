@@ -81,6 +81,7 @@ Toutes sont décrites dans `.env.example`.
 | `FAKE_AI` / `FAKE_AI_DELAY_S` | `1` pour une IA scriptée locale, et son délai de réponse simulé (0,4 s) |
 | `HUMAN_TIMEOUT_S` | Délai laissé à l'humain pour agir (75 s) |
 | `DEBATE_DURATION_S` | Durée maximale du débat de jour (180 s ; il s'arrête avant, après 2 tours de parole par joueur) |
+| `GAME_STALL_S` | Partie en cours sans avancée depuis ce délai : `/healthz/` répond 503 et Render redémarre le service (300 s par défaut, 60 s minimum) |
 | `AI_CALLS_ENABLED` | `0` coupe tous les appels IA (personnages scriptés), même si la base est expirée ; coupe-circuit de secours, l'admin restant le levier normal |
 | `AI_TOKEN_BUDGET` | Jetons maximum par partie (150 000 par défaut) ; au-delà, les IA passent leur tour et le joueur est prévenu |
 | `PHASE_PAUSE_S` | Pause entre deux phases (2,5 s) |

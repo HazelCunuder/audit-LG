@@ -91,6 +91,30 @@ class CloseCodeTests(SimpleTestCase):
         self.assertEqual(closed, [CLOSE_INACTIVE, CLOSE_FORBIDDEN])
 
 
+@override_settings(FAKE_AI=True, FAKE_AI_DELAY_S=0, PHASE_PAUSE_S=0, HUMAN_TIMEOUT_S=30, DEBATE_DURATION_S=5)
+class LostGameTests(SimpleTestCase):
+    """FON-22 : au retour d'une longue coupure, play.js interroge /jouer/ pour savoir si la
+    partie existe encore. Une redirection veut dire « non »."""
+
+    def setUp(self):
+        session.abandon()
+        session.reset()
+        self.addCleanup(session.abandon)
+
+    def test_play_page_redirects_only_once_the_game_is_gone(self):
+        client = Client()
+        with self.settings(IDLE_ABANDON_S=60):
+            client.post("/nouvelle-partie/", {"pseudo": "Alice", "role": "loup"})
+        self.assertEqual(client.get("/jouer/").status_code, 200)
+        session._abandon_if_idle(session._gen)  # plus aucun onglet depuis IDLE_ABANDON_S
+        self.assertRedirects(client.get("/jouer/"), "/", fetch_redirect_response=False)
+
+    def test_the_lost_game_is_explained_on_the_home_page(self):
+        script = (Path(settings.BASE_DIR) / "game/static/game/play.js").read_text(encoding="utf-8")
+        self.assertIn('"/?erreur=perdue"', script)
+        self.assertContains(Client().get("/?erreur=perdue"), "partie n'existe plus")
+
+
 class CutMessageTests(SimpleTestCase):
     def test_each_reason_is_explained_on_the_home_page(self):
         for reason, text in MESSAGES.values():

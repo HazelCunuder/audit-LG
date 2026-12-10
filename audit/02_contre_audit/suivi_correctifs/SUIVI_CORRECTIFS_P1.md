@@ -9,11 +9,11 @@ Ce document complète [`RAPPORT_CONTRE_AUDIT.md`](../RAPPORT_CONTRE_AUDIT.md) et
 
 ## 1. Correctifs à ajouter (à traiter après le reste)
 
-L'identifiant et le niveau sont des propositions, à valider avec l'équipe.
-
 | ID | Bloc | Niveau proposé | Catégorie | Constat | Recommandation | Correctif déjà prévu | Estimation | Origine |
 |---|---|---|---|---|---|---|---|---|
-| FON-22 | P1 | 🔵 Mineure | Fonctionnel (interface) | Un joueur qui perd sa connexion plus longtemps que `IDLE_ABANDON_S` (30 s : téléphone en veille, tunnel) voit sa partie abandonnée. À son retour, la page reste sur le bandeau de reconnexion et réessaie sans fin : le serveur refuse la connexion avant de l'accepter, donc le navigateur reçoit le code 1006 et jamais 4403. Reproduit dans Chromium. | Après un échec de reconnexion, demander au serveur si la partie existe encore, et sinon revenir à l'accueil avec un message. | Aucun : FON-13 ne couvre que les onglets encore connectés | 30 min | Vérification de FON-13 (10 déc. 2026) |
+| FON-22 | P1 | 🔵 Mineure | Fonctionnel (interface) | Un joueur qui perd sa connexion plus longtemps que `IDLE_ABANDON_S` (30 s : téléphone en veille, tunnel) voit sa partie abandonnée. À son retour, la page essaie de se reconnecter sans fin. | Après un échec de reconnexion, demander au serveur si la partie existe encore, et sinon revenir à l'accueil avec un message. | **Corrigé**, voir le changelog | 30 min | Vérification de FON-13 (10 déc. 2026) |
+
+L'identifiant et le niveau sont des propositions, à valider avec l'équipe.
 
 ---
 
@@ -21,7 +21,28 @@ L'identifiant et le niveau sont des propositions, à valider avec l'équipe.
 
 Les commits sont listés du plus récent au plus ancien. Chaque entrée reprend le message de commit, puis le détail.
 
+### `fix(FON-22): revenir à l'accueil quand la partie n'existe plus après une coupure`
+
+**Problème** (FON-22, section 1). Le serveur refuse la connexion d'une partie disparue avant de l'accepter. Le navigateur reçoit alors le code 1006, le même que pour une coupure réseau, et réessaie sans fin. Même chose après un redémarrage du serveur.
+
+**Changements.**
+
+| Zone | Fichiers | Changement |
+|---|---|---|
+| Reconnexion | `game/static/game/play.js` | Quand une connexion échoue dès l'ouverture, la page interroge `/jouer/`, qui redirige si la partie n'existe plus : retour à l'accueil avec `?erreur=perdue`. Serveur injoignable : elle continue d'essayer. |
+| Message | `game/templates/game/home.html` | « Ta partie n'existe plus : ta connexion a été coupée trop longtemps, ou le serveur a redémarré. » |
+
+**Alternative écartée.** Accepter la connexion puis la fermer avec un code : il faudrait ouvrir un WebSocket à des visiteurs qui n'ont pas de partie, ce que SEC-01 refuse.
+
+**Tests.**
+- 2 tests dans `game/tests/test_cut_reason.py`.
+- Dans Chromium : longue coupure (retour à l'accueil), coupure courte (la partie reprend), serveur arrêté (la page attend), serveur redémarré (retour à l'accueil).
+
+---
+
 ### `fix(FON-13): expliquer sur l'accueil pourquoi la partie a été coupée`
+
+**Commit.** `c04076a`, poussé par erreur avec le message de QUAL-29a.
 
 **Problème** ([FON-13](../RAPPORT_CONTRE_AUDIT.md#fon-13)). Une partie coupée par le serveur (joueur inactif, durée maximale, effacement après la fin) renvoyait à l'accueil sans explication.
 

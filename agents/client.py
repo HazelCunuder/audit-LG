@@ -1,9 +1,14 @@
 import logging
 import os
+import socket
 import threading
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 
 import requests
+import urllib3.exceptions
 
 logger = logging.getLogger(__name__)
 
@@ -28,10 +33,81 @@ GROQ_URL = "https://api.groq.com/openai/v1/chat/completions"
 # peuvent pas le désactiver (gpt-oss en effort « low »).
 MAX_OUTPUT_TOKENS = 400
 
+class _BoundedSession(requests.Session):
+    """Session dont chaque requête dure au plus son délai, en TOUT (PERF-02).
+
+    Le délai de `requests` porte sur chaque lecture du réseau, pas sur la requête :
+    un serveur qui envoie sa réponse au compte-gouttes, un octet toutes les quelques
+    secondes, tenait indéfiniment (40 s mesurées pour un délai de 8 s). Ici, le
+    corps est lu en flux avec une échéance globale, et chaque lecture est limitée
+    au temps restant. Les appels restent `session.post(url, json=…, timeout=…)`.
+    """
+
+    def send(self, request, **kwargs):
+        timeout = kwargs.get("timeout")
+        if kwargs.get("stream") or not isinstance(timeout, (int, float)):
+            return super().send(request, **kwargs)
+        limit = time.monotonic() + timeout
+        response = super().send(request, **{**kwargs, "stream": True})
+        try:
+            response._content = _read_until(response, limit)  # ce que fait Response.content
+        except BaseException:
+            response.close()
+            raise
+        response._content_consumed = True
+        response.close()  # rend la connexion au pool : le corps est entièrement lu
+        return response
+
+
+def _response_socket(raw) -> socket.socket | None:
+    """Socket d'où se lit le corps de la réponse, ou None si elle est introuvable.
+
+    `connection.sock` (urllib3) suffit tant que la connexion reste ouverte
+    (HTTP/1.1). Quand le serveur annonce la fermeture, http.client détache la
+    socket de la connexion, mais la lecture continue sur la même socket : on la
+    retrouve alors sous la réponse de http.client. Sans socket, chaque lecture
+    reste limitée par le délai de `requests`, et la durée totale est dépassée au
+    plus d'une lecture."""
+    sock = getattr(getattr(raw, "connection", None), "sock", None)
+    if sock is None:
+        sock = getattr(getattr(getattr(getattr(raw, "_fp", None), "fp", None), "raw", None), "_sock", None)
+    return sock if isinstance(sock, socket.socket) else None
+
+
+def _read_until(response, limit: float) -> bytes:
+    """Lit tout le corps de `response` avant l'instant `limit` (horloge monotone).
+
+    `read1` rend la main dès que des octets arrivent, au lieu d'attendre un bloc
+    complet : on peut donc vérifier l'échéance entre deux envois du serveur. Le
+    délai de la socket est en plus ramené au temps restant avant chaque lecture."""
+    raw, body = response.raw, bytearray()
+    sock = _response_socket(raw)
+    try:
+        while True:
+            remaining = limit - time.monotonic()
+            if remaining <= 0:
+                raise requests.Timeout("durée totale de la requête dépassée")
+            if sock is not None:
+                try:
+                    sock.settimeout(remaining)
+                except OSError:
+                    sock = None  # fermée par http.client : le corps est entièrement reçu
+            chunk = raw.read1(8192, decode_content=True)
+            if not chunk:
+                return bytes(body)
+            body += chunk
+    except (TimeoutError, socket.timeout, urllib3.exceptions.ReadTimeoutError) as exc:
+        raise requests.Timeout("durée totale de la requête dépassée") from exc
+    except urllib3.exceptions.ProtocolError as exc:
+        raise requests.ConnectionError(exc) from exc
+    except urllib3.exceptions.DecodeError as exc:
+        raise requests.exceptions.ContentDecodingError(exc) from exc
+
+
 # Session HTTP partagée par tous les clients (QUAL-05) : chaque partie en créait
 # deux nouvelles, jamais fermées. Une seule session réutilise les connexions TLS
 # vers Groq et OpenRouter ; son pool de connexions (urllib3) est sûr entre threads.
-_SHARED_SESSION = requests.Session()
+_SHARED_SESSION = _BoundedSession()
 
 
 class LLMProviderError(Exception):
@@ -359,21 +435,67 @@ class FallbackClient:
         raise error or LLMProviderError("échéance du tour d'IA atteinte avant tout appel")
 
 
+# Tour de jeu en cours (PERF-02) : tous les appels faits dans un même tour, relances
+# comprises, partagent la même échéance. Voir `ai_turn` et TurnDeadlineClient.
+_CURRENT_TURN: ContextVar[object | None] = ContextVar("ai_turn", default=None)
+
+
+@contextmanager
+def ai_turn(turn_id: object) -> Iterator[None]:
+    """Rattache les appels faits dans ce bloc au tour `turn_id` (PERF-02).
+
+    Le même `turn_id` d'un appel à l'autre (relance d'un vote invalide par le
+    moteur) prolonge le même tour : la relance n'a que le temps qui reste."""
+    token = _CURRENT_TURN.set(turn_id)
+    try:
+        yield
+    finally:
+        _CURRENT_TURN.reset(token)
+
+
+class TurnDeadlineExceeded(Exception):
+    """L'échéance du tour est atteinte : aucun appel n'est envoyé (PERF-02).
+
+    Distincte de LLMProviderError : ce n'est pas une panne du fournisseur, elle ne
+    doit ni allumer « IA injoignables » ni ouvrir le disjoncteur."""
+
+
 class TurnDeadlineClient:
     """Donne à chaque tour d'IA une échéance unique de `seconds` secondes (PERF-01).
 
     L'échéance est transmise à toute la chaîne (modèles, attente sur quota,
     fournisseur de secours) : le tour ne peut pas dépasser ce temps, quelles
     que soient les pannes. Au-delà, l'IA passe son tour (repli du moteur).
+
+    PERF-02 : l'échéance vaut pour le tour, pas pour chaque appel. Les appels
+    faits sous le même `ai_turn` (relance anti-fuite d'un loup, relance d'un
+    vote invalide) la partagent ; sans tour déclaré, chaque appel a la sienne.
     """
 
     def __init__(self, client, seconds: float = TURN_DEADLINE_S, clock=time.monotonic):
         self._client = client
         self.seconds = seconds
         self._clock = clock
+        self._deadlines: dict[object, float] = {}
+        self._lock = threading.Lock()
+
+    def _deadline(self) -> float:
+        now = self._clock()
+        turn = _CURRENT_TURN.get()
+        if turn is None:
+            return now + self.seconds
+        with self._lock:
+            # Les tours finis depuis longtemps sont oubliés. Une relance suit son
+            # tour de quelques millisecondes : elle retrouve toujours son échéance.
+            for old in [t for t, d in self._deadlines.items() if d < now - self.seconds]:
+                del self._deadlines[old]
+            return self._deadlines.setdefault(turn, now + self.seconds)
 
     def complete(self, system_prompt: str, user_content: str) -> str:
-        return self._client.complete(system_prompt, user_content, deadline=self._clock() + self.seconds)
+        deadline = self._deadline()
+        if deadline - self._clock() < MIN_REQUEST_S:
+            raise TurnDeadlineExceeded(f"échéance du tour de {self.seconds:.0f} s atteinte")
+        return self._client.complete(system_prompt, user_content, deadline=deadline)
 
 
 # Budget de jetons d'une partie (COUT-01). Une partie normale consomme moins de

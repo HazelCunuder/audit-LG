@@ -19,6 +19,41 @@ Ce document complète [`RAPPORT_CONTRE_AUDIT.md`](../RAPPORT_CONTRE_AUDIT.md) et
 
 Les commits sont listés du plus récent au plus ancien. Chaque entrée reprend le message de commit, puis le détail.
 
+### `fix(PERF-02): share the AI turn deadline across retries and bound each HTTP request`
+
+**Problème.** PERF-01 (P2) promettait 20 s au plus par tour d'IA, mais l'échéance portait sur chaque appel ([PERF-02](../RAPPORT_CONTRE_AUDIT.md#perf-02)).
+- Une relance repartait avec 20 s neuves : relance d'un vote invalide par le moteur (FON-03), relance du message refusé d'un loup pendant le débat (FON-02). Un vote d'IA pouvait prendre 39 s.
+- Le délai de `requests` (8 s) porte sur chaque lecture du réseau, pas sur la requête : une réponse envoyée au compte-gouttes tenait 40 s.
+
+**Options étudiées.**
+- *Retirer les relances* : écarté. Une relance rapide (vote invalide rendu en 2 s) reste utile, et elle évite un vote attribué d'office.
+- *Passer l'échéance en paramètre jusqu'au client* : écarté. Il aurait fallu changer la signature de `complete()` dans toute la chaîne et dans tous les faux clients des tests.
+- *Retenu* : le moteur marque les tentatives d'un même tour d'un `turn_id` ; l'adaptateur IA ouvre un `ai_turn` ; `TurnDeadlineClient` donne la même échéance à tous les appels de ce tour. Pour HTTP, la session partagée lit le corps en flux avec une échéance globale ; les appels `session.post(…)` et les faux clients des tests ne changent pas.
+
+**Changements.**
+
+| Zone | Fichiers | Changement |
+|---|---|---|
+| Moteur | `engine/provider.py` | `request_with_retry` donne le même `turn_id` à toutes les tentatives d'un tour ; le contrat d'`ActionProvider` le décrit. Le moteur ne sait rien du temps des IA : il dit seulement quelles tentatives forment un tour. |
+| Échéance du tour | `agents/client.py`, `agents/provider.py` | `ai_turn(turn_id)` et `TurnDeadlineClient` : les appels d'un même tour partagent l'échéance de 20 s ; un appel sans tour déclaré garde la sienne. Sans temps restant, aucun appel ne part (`TurnDeadlineExceeded`). Ce n'est pas une panne : ni « IA injoignables » ni disjoncteur. Le loup dont la relance n'a plus le temps garde son tour sans message (comportement de FON-17). |
+| Durée d'une requête | `agents/client.py` | `_BoundedSession` lit le corps avec `read1`, qui rend la main dès qu'un octet arrive, et ramène le délai de la socket au temps restant avant chaque lecture : une requête dure au plus son délai, en tout. Une réponse trop lente compte comme un délai dépassé, et le modèle suivant prend le relais. |
+| Tests | `tests/agents/test_turn_deadline.py` (nouveau) | Échéance partagée, tours distincts, tour sans temps restant, relance tardive, ménage des tours finis, disjoncteur intact, `turn_id` du moteur ; vote invalide lent (preuve du contre-audit), vote invalide rapide toujours relancé, relance d'un loup au débat ; serveur local qui répond au compte-gouttes en HTTP/1.0 et 1.1, dernière lecture coupée à l'échéance, réponse normale et compressée lue en entier ; connexion réutilisée qui retrouve son délai complet après une lecture écourtée. |
+
+**Cohérence du jeu.** En fonctionnement normal, rien ne change : une réponse prend quelques secondes, et une relance rapide a encore presque tout son temps. Seuls les tours lents sont écourtés : l'IA passe son tour ou reçoit un vote d'office, comme le prévoyait PERF-01.
+
+**Tests.**
+- 1 086 tests `pytest`, verts en local et dans les conditions de la CI ; `ruff check` sans remarque. Les tests qui mesurent le temps ont été lancés 15 à 20 fois, sans échec ; leurs marges laissent 0,5 s de chaque côté pour une machine de CI lente.
+- Contre-épreuves : sans tour partagé, 7 tests échouent ; avec la session de `requests` seule, 2 ; sans réduction du délai de la socket, 2.
+- Preuves du contre-audit (Hazel) :
+  - `perf_tour_complet.py` : plus long tour d'une IA 39 s → 19,5 s ; phase de vote 156 s et 8 appels → 98 s et 5 appels ; même nombre de votes attribués d'office ;
+  - `perf_goutte_a_goutte.py` : 40 s → 8 s, puis échec propre et passage au modèle suivant.
+- Preuve PERF-01 (`perf01_latence_pire_cas.py`) rejouée sans changement : 20 s par tour en panne totale.
+
+**Limites connues.**
+- La borne totale suppose de retrouver la socket de la réponse. Quand le serveur ferme la connexion après sa réponse, http.client la détache, et elle se lit sous la réponse de http.client (attribut interne). Si une future version de `requests` ou d'urllib3 la déplaçait, la requête pourrait dépasser son délai d'au plus une lecture (8 s) ; les tests HTTP/1.0 et 1.1 le détecteraient.
+- Le délai de connexion n'est pas touché : il reste celui de `requests`, au plus le délai de la requête.
+- Une relance du moteur qui n'a plus le temps est abandonnée sans journal : comme un tour d'IA en échec, elle se traduit par un vote attribué d'office.
+
 ### `fix(COUT-06): cap the site-wide daily AI token budget`
 
 **Problème.** Le budget de COUT-01 est propre à chaque partie, alors que les quotas gratuits des fournisseurs sont partagés par tous les joueurs ([COUT-06](../RAPPORT_CONTRE_AUDIT.md#cout-06)). Une quinzaine de parties par jour épuisaient le quota de Groq. Les parties suivantes se jouaient avec des IA muettes et des votes tirés au sort, et le joueur ne voyait que « IA injoignables ».

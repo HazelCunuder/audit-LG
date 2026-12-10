@@ -21,7 +21,7 @@ import unicodedata
 
 from typing import Protocol
 
-from agents.client import LLMProviderError, TokenBudgetExceeded
+from agents.client import LLMProviderError, TokenBudgetExceeded, TurnDeadlineExceeded, ai_turn
 from agents.moderation import is_blocked
 from agents.prompts import assemble_system_prompt
 from agents.schema import ResponseParseError, parse_response
@@ -524,7 +524,7 @@ class AIActionProvider:
             retried = parse_response(
                 self._client.complete(system_prompt, user_content + "\n" + WOLF_LEAK_RETRY_INSTRUCTION)
             )
-        except (LLMProviderError, TokenBudgetExceeded, ResponseParseError):
+        except (LLMProviderError, TokenBudgetExceeded, TurnDeadlineExceeded, ResponseParseError):
             logger.warning("Relance du loup IA %s sans réponse exploitable : tour sans message", self._who(player_id))
             return silent
         if self._is_public_wolf_leak(retried, context):
@@ -533,6 +533,13 @@ class AIActionProvider:
         return retried
 
     def get_action(self, player_id: str, context: dict) -> dict | None:
+        # PERF-02 : un tour, relances comprises, tient dans une seule échéance. Le
+        # moteur donne le même `turn_id` à toutes les tentatives d'un même tour.
+        turn = context.get("turn_id")
+        with ai_turn(object() if turn is None else turn):
+            return self._get_action(player_id, context)
+
+    def _get_action(self, player_id: str, context: dict) -> dict | None:
         try:
             system_prompt = self._system_prompts[player_id]
             user_content = self._build_user_content(player_id, context)
@@ -541,11 +548,12 @@ class AIActionProvider:
                 response = self._without_wolf_leak(response, context, player_id, system_prompt, user_content)
             response = self._resolve_target(response, context, player_id)
             return self._replace_ids_in_message(response, context)
-        except (LLMProviderError, TokenBudgetExceeded, ResponseParseError):
+        except (LLMProviderError, TokenBudgetExceeded, TurnDeadlineExceeded, ResponseParseError):
             # Les échecs attendus : aucun fournisseur (Groq ou OpenRouter) n'a
             # rien rendu d'exploitable, le budget de jetons de la partie est
             # épuisé (COUT-01 : l'IA passe son tour, déjà signalé une fois par
-            # MonitoredClient), ou le modèle n'a pas respecté le contrat JSON.
+            # MonitoredClient), le temps du tour est écoulé (PERF-02), ou le
+            # modèle n'a pas respecté le contrat JSON.
             return None
         except Exception:
             # Défense en profondeur : le contrat de ce point de couture avec

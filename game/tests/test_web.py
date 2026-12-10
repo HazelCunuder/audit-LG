@@ -3,7 +3,7 @@ import json
 import time
 
 from channels.testing import WebsocketCommunicator
-from django.test import Client, SimpleTestCase, override_settings
+from django.test import Client, SimpleTestCase, TestCase, override_settings
 
 from config.asgi import application
 from game.session import session, start_limiter
@@ -516,6 +516,61 @@ class PrivacyPageTests(SimpleTestCase):
         with override_settings(MINIMUM_AGE=16):
             self.assertContains(Client().get("/"), "16 ans et plus")
             self.assertContains(Client().get("/confidentialite/"), "Âge minimum : 16 ans")
+
+
+class PrivacyPageMatchesCodeTests(TestCase):
+    """RGPD-08 a et RGPD-09 : chaque affirmation de la page est reliée au code."""
+
+    def test_admin_login_failures_are_stored_as_the_page_says(self):
+        """La base ne garde pas seulement des compteurs de coût : django-axes y
+        enregistre chaque échec de connexion à l'admin, sans mot de passe ni IP."""
+        from axes.models import AccessAttempt
+        from django.urls import reverse
+
+        Client().post(reverse("admin:login"), {"username": "studio", "password": "MotDePasse-Secret-42"})
+        attempt = AccessAttempt.objects.get()
+        self.assertEqual(attempt.username, "studio")
+        self.assertIsNone(attempt.ip_address)
+        self.assertNotIn("MotDePasse-Secret-42", attempt.post_data)
+
+        body = Client().get("/confidentialite/").content.decode()
+        self.assertIn("tentatives de connexion échouées à l'espace d'administration", body)
+        self.assertIn("identifiant saisi, navigateur, page et heure de chaque échec", body)
+        self.assertIn("Le mot de passe saisi et l'adresse IP ne sont pas enregistrés", body)
+        self.assertNotIn("garde seulement des compteurs de coût anonymes (aucun pseudo, aucun message).", body)
+
+    def test_admin_login_failures_retention_matches_axes_settings(self):
+        from django.conf import settings
+
+        self.assertTrue(settings.AXES_RESET_ON_SUCCESS)
+        self.assertEqual(settings.AXES_COOLOFF_TIME, 1)
+        body = Client().get("/confidentialite/").content.decode()
+        self.assertIn("effacées dès que l'identifiant concerné se connecte avec succès", body)
+        self.assertIn("une fois le blocage d'une heure écoulé", body)
+
+    def test_page_lists_votes_wolf_proposals_and_witch_target_as_sent_to_ais(self):
+        body = Client().get("/confidentialite/").content.decode()
+        for text in ("<strong>tes votes</strong>", "<strong>tes propositions de victime</strong>",
+                     "transmise à la sorcière si c'est une IA"):
+            self.assertIn(text, body)
+
+    def test_logged_events_are_the_ones_the_code_logs(self):
+        """La page annonçait le « début » de partie journalisé : il ne l'est pas."""
+        import inspect
+
+        from game import session as session_module
+
+        source = inspect.getsource(session_module)
+        self.assertIn('logger.info("Partie %s terminée"', source)
+        self.assertIn('logger.info("Partie %s abandonnée', source)
+        self.assertNotRegex(source, r'logger\.info\("Partie %s (lancée|commencée|démarrée)')
+        body = Client().get("/confidentialite/").content.decode()
+        self.assertIn("(fin ou abandon de la partie, erreurs)", body)
+        self.assertNotIn("(début, fin, erreurs)", body)
+
+    def test_legal_notice_does_not_promise_a_tool_that_does_not_exist(self):
+        """RGPD-08 a : aucun outil ne permet à l'éditeur d'interrompre une partie."""
+        self.assertNotContains(Client().get("/mentions-legales/"), "interrompre une partie")
 
 
 LEGAL = dict(

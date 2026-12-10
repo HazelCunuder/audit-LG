@@ -527,11 +527,12 @@ class PrivacyPageMatchesCodeTests(TestCase):
         from axes.models import AccessAttempt
         from django.urls import reverse
 
-        Client().post(reverse("admin:login"), {"username": "studio", "password": "MotDePasse-Secret-42"})
+        wrong_password = "MotDePasse-Secret-42"  # gitleaks:allow (faux mot de passe du test)
+        Client().post(reverse("admin:login"), {"username": "studio", "password": wrong_password})
         attempt = AccessAttempt.objects.get()
         self.assertEqual(attempt.username, "studio")
         self.assertIsNone(attempt.ip_address)
-        self.assertNotIn("MotDePasse-Secret-42", attempt.post_data)
+        self.assertNotIn(wrong_password, attempt.post_data)
 
         body = Client().get("/confidentialite/").content.decode()
         self.assertIn("tentatives de connexion échouées à l'espace d'administration", body)

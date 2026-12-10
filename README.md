@@ -82,6 +82,7 @@ Toutes sont décrites dans `.env.example`.
 | `HUMAN_TIMEOUT_S` | Délai laissé à l'humain pour agir (75 s) |
 | `DEBATE_DURATION_S` | Durée maximale du débat de jour (180 s ; il s'arrête avant, après 2 tours de parole par joueur) |
 | `AI_TOKEN_BUDGET` | Jetons maximum par partie (150 000 par défaut) ; au-delà, les IA passent leur tour et le joueur est prévenu |
+| `AI_DAILY_TOKEN_BUDGET` | Jetons maximum de tout le site sur 24 heures glissantes (par défaut, le quota gratuit de Groq moins `AI_TOKEN_BUDGET` : 450 000) ; au-delà, l'accueil l'annonce et aucune nouvelle partie n'est lancée |
 | `PHASE_PAUSE_S` | Pause entre deux phases (2,5 s) |
 | `IDLE_ABANDON_S` | Délai sans fenêtre de jeu ouverte avant d'abandonner la partie (30 s) |
 

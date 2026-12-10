@@ -9,13 +9,51 @@ Ce document complète [`RAPPORT_CONTRE_AUDIT.md`](../RAPPORT_CONTRE_AUDIT.md) et
 
 ## 1. Correctifs à ajouter (à traiter après le reste)
 
-Aucun pour l'instant.
+| Constat | Niveau | Détail | Correctif proposé |
+|---|---|---|---|
+| Test instable : `game/tests/test_session.py::LoggingTests::test_automatic_abandon_reason_is_logged` (ajouté par QUAL-01) | 🔵 CI | Repéré pendant COUT-06 : il échoue 2 fois sur 40 lancé seul, et peut donc faire échouer la CI au hasard. Le rôle de l'humain est tiré au sort : s'il est tué la première nuit, la partie scriptée (sans délai) se termine avant le délai d'abandon de 0,1 s, et aucun abandon n'est journalisé. | Lancer la partie avec un humain loup (`session.start("owner", "Alice", Role.LOUP)`), sollicité dès la première nuit, comme les tests de `game/tests/test_web.py` : 0 échec sur 40. |
 
 ---
 
 ## 2. Changelog
 
 Les commits sont listés du plus récent au plus ancien. Chaque entrée reprend le message de commit, puis le détail.
+
+### `fix(COUT-06): cap the site-wide daily AI token budget`
+
+**Problème.** Le budget de COUT-01 est propre à chaque partie, alors que les quotas gratuits des fournisseurs sont partagés par tous les joueurs ([COUT-06](../RAPPORT_CONTRE_AUDIT.md#cout-06)). Une quinzaine de parties par jour épuisaient le quota de Groq. Les parties suivantes se jouaient avec des IA muettes et des votes tirés au sort, et le joueur ne voyait que « IA injoignables ».
+
+**Options étudiées.**
+- *Lire les en-têtes `x-ratelimit-remaining-tokens` de Groq* (piste de la fiche) : écartée. D'après la [documentation de Groq](https://console.groq.com/docs/rate-limits), cet en-tête compte les jetons **par minute** ; seuls les en-têtes de requêtes portent sur la journée. Il ne dit rien du quota quotidien de jetons, le facteur limitant.
+- *Compteur en mémoire remis à zéro chaque jour* : écarté. Il repart de zéro à chaque redémarrage ou mise en veille du serveur (offre gratuite de Render), donc plusieurs fois par jour.
+- *Somme des jetons enregistrés en base (`RoundCost`)* : retenue. Les chiffres existent déjà (COUT-01), survivent aux redémarrages et se consultent dans l'admin.
+- *Au-delà du budget, jouer avec l'IA scriptée* : écarté. Le joueur viendrait affronter des IA de langage et recevrait des réponses toutes faites. L'IA scriptée reste réservée au coupe-circuit d'urgence (COUT-04).
+
+**Changements.**
+
+| Zone | Fichiers | Changement |
+|---|---|---|
+| Comptage | `monitoring/daily_budget.py` (nouveau) | `tokens_used_last_24h()` additionne les jetons des parties lancées dans les dernières 24 heures. La fenêtre glissante reste prudente quelle que soit l'heure de remise à zéro chez le fournisseur. `daily_budget_reached()` est toujours faux avec l'IA scriptée ; si la base est illisible, les parties restent permises et l'erreur est journalisée, comme pour le coupe-circuit. L'accueil réutilise une lecture de moins de 30 secondes : sinon, chaque visite interrogerait la base, et une base expirée écrirait une erreur complète dans les journaux à chaque visite. Le lancement d'une partie relit toujours la base. |
+| Réglage | `agents/client.py`, `config/settings.py`, `.env.example` | `AI_DAILY_TOKEN_BUDGET`. Par défaut : le quota gratuit de Groq (3 modèles × 200 000) moins le budget de partie réellement configuré (`AI_TOKEN_BUDGET`), soit 450 000. Une seule partie tourne à la fois : la dernière lancée sous le seuil reste donc sous le quota, même si elle consomme tout son budget, et cela reste vrai si l'exploitant change `AI_TOKEN_BUDGET`. `0` = aucune nouvelle partie. |
+| Accueil | `game/views.py`, `game/templates/game/home.html` | Budget atteint : « Les IA du village se reposent », avec l'explication (IA gratuites, partagées, quota du jour) et sans formulaire. Le joueur qui a une partie en cours peut toujours la reprendre. |
+| Lancement | `game/views.py` | Le lancement est refusé (`?erreur=quota`, message dédié si le budget est atteint entre l'affichage et le clic) et journalisé pour l'exploitant, sans pseudo ni adresse IP. Une partie en cours n'est jamais interrompue. |
+| Documentation | `README.md`, `docs/exploitation.md` | Le réglage, son calcul, et quoi faire en changeant de modèles ou d'offre. |
+| Tests | `monitoring/tests/test_daily_budget.py` (nouveau) | Fenêtre de 24 h, seuil atteint à la limite et pas avant, budget qui se libère, IA scriptée jamais limitée, base illisible ; valeur par défaut, qui suit `AI_TOKEN_BUDGET` et cède à un réglage explicite ; lecture mise en cache pour l'accueil (aucune requête pendant 30 s, une seule erreur journalisée), relue au lancement ; accueil, refus du lancement, reprise de sa partie, message de refus tardif. |
+
+**Cohérence du jeu.** Une partie lancée se joue jusqu'au bout avec de vraies IA (ou s'arrête au budget de partie de COUT-01, avec son message). Au lieu de parties muettes sans explication, le joueur sait avant de commencer que le jeu est indisponible, et pourquoi.
+
+**Tests.**
+- 1 004 tests `pytest`, verts en local et dans les conditions de la CI ; `ruff check` sans remarque ; `makemigrations --check` sans changement (aucune table ajoutée).
+- Contre-épreuve : sans le contrôle dans les vues, 4 tests échouent (accueil, lecture en cache, refus du lancement, reprise).
+- Stabilité : nouveaux tests lancés 30 fois, `game/` et `monitoring/` 12 fois. Le seul échec observé vient d'un test instable antérieur, sans lien avec ce correctif (section 1).
+
+**Limites connues.**
+- La valeur par défaut suppose les 3 modèles Groq par défaut et le quota gratuit, d'après la documentation de Groq consultée le 10 décembre ; le quota réel se lit dans la console Groq (page *Limits*). Les jetons d'OpenRouter, appelé en secours, sont comptés dans le même budget : c'est prudent, pas exact.
+- Si la base de suivi est injoignable ou expirée (offre gratuite, 30 jours), le budget ne peut plus être compté et les parties restent permises.
+- Fenêtre glissante de 24 heures : si le fournisseur remettait son quota à zéro à heure fixe, le site resterait fermé plus longtemps que nécessaire. L'exemple de la documentation de Groq (quota de requêtes du jour rétabli « dans 2 min 59 s ») suggère une recharge progressive, que la fenêtre glissante suit bien ; à confirmer sur le compte réel.
+- Chaque lancement refusé est journalisé : un joueur qui insiste ajoute une ligne par clic.
+- Le message « réessaie dans quelques heures » reste approximatif : l'heure exacte dépend de la consommation des parties des dernières 24 heures.
+- Reste à décider par le studio : offre payante ou parties plus économes, et la valeur du budget qui en découle.
 
 ### `fix(FON-16): detect paraphrased betrayal of the wolf ally`
 

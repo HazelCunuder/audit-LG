@@ -382,6 +382,19 @@ class TurnDeadlineClient:
 # gêne pas le jeu, il arrête seulement une dérive (boucle, modèle bavard).
 DEFAULT_TOKEN_BUDGET = 150_000
 
+# Quota gratuit de Groq (COUT-06) : 200 000 jetons par jour et par modèle, pour les
+# 3 modèles par défaut (documentation de Groq consultée le 10 décembre 2026).
+GROQ_FREE_DAILY_TOKENS = 3 * 200_000
+
+
+def default_daily_token_budget(game_budget: int) -> int:
+    """Budget quotidien de tout le site par défaut (COUT-06).
+
+    Une nouvelle partie n'est lancée que sous ce seuil, et une seule partie tourne à
+    la fois : la dernière peut encore consommer tout son budget de partie. Le seuil
+    laisse donc cette marge sous le quota gratuit."""
+    return max(0, GROQ_FREE_DAILY_TOKENS - game_budget)
+
 
 class TokenBudgetExceeded(Exception):
     """Le budget de jetons de la partie est épuisé : aucun appel n'est envoyé.

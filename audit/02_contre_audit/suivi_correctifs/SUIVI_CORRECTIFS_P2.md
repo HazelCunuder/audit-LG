@@ -17,6 +17,32 @@ Aucun pour l'instant.
 
 Les commits sont listés du plus récent au plus ancien. Chaque entrée reprend le message de commit, puis le détail.
 
+### `fix(RGPD-07): never log the player pseudo`
+
+**Problème.** Depuis FON-03, `_resolve_target` journalisait la cible brute écrite par une IA, par exemple « Cible « Zoé Martinez » de Sarah ramenée à l'identifiant human ». Quand une IA désigne le joueur par son pseudo, cas fréquent, ce pseudo partait dans les journaux de l'hébergeur ([RGPD-07](../RAPPORT_CONTRE_AUDIT.md#rgpd-07)). La page de confidentialité promet pourtant des journaux « sans pseudo, message ni adresse IP ». Par ailleurs, les avertissements anti-fuite des loups nommaient le joueur par `_player_names.get(player_id)`, qui aurait donné le pseudo si l'identifiant avait été `human`.
+
+**Changements.**
+
+| Zone | Fichiers | Changement |
+|---|---|---|
+| Cible ramenée à l'identifiant | `agents/provider.py` | Le texte de la cible n'est plus journalisé. Le journal dit seulement comment elle était écrite (« par pseudo », « par un identifiant mal écrit », « par identifiant et pseudo »), ce qui suffit à mesurer l'écart à la consigne : « Cible de ia_1 (Ines) donnée par pseudo, ramenée à l'identifiant human ». |
+| Désignation des joueurs | `agents/provider.py` | Nouvelle méthode `_who` : identifiant, suivi du prénom seulement pour un personnage IA ; jamais le pseudo de l'humain. Utilisée par les trois journaux de l'adaptateur. |
+
+**Tests.**
+- 918 tests `pytest`, verts en local et dans les conditions de la CI ; `ruff` sans remarque.
+- Nouveau fichier `tests/agents/test_logs_privacy.py` :
+  - trois parties complètes (humain villageois, loup, sorcière) avec un faux modèle qui écrit le pseudo partout : messages, cibles de vote et de nuit, aveu de loup, réponse entourée de texte. Aucun journal ne contient le pseudo, sous aucune forme, y compris normalisée (sans accent ni casse, comme dans la conversion des cibles). Le test vérifie d'abord que les trois chemins qui journalisent (cible ramenée, fuite refusée, réponse extraite) ont bien été parcourus ;
+  - texte exact du journal de cible ramenée.
+- Sur le code précédent, ces deux tests échouent : 13 lignes de journal contenaient le pseudo sur les trois parties.
+- Contre-épreuve : un journal qui écrirait la forme normalisée du pseudo (« zoe martinez ») fait aussi échouer le test.
+- La conversion des cibles (FON-03) ne change pas : les tests existants et la preuve `agents_sorties_non_controlees.py` donnent le même résultat.
+
+**Relecture.** Autres sorties vérifiées : aucun `print` dans l'application ; les exceptions qui contiennent la cible (`ActionInvalid`, `ResponseParseError`) sont rattrapées sans être journalisées ; les journaux de la session et des fournisseurs ne contiennent que l'identifiant de partie, des noms de modèles et des compteurs. La première version du test ne cherchait que la forme exacte du pseudo : elle est complétée par les formes normalisées.
+
+**Limites connues.**
+- **Journal d'accès de Daphne** : il écrit l'adresse de chaque requête, mais sans `--proxy-headers` c'est celle du proxy de Render, pas celle du visiteur. Si cette option était activée un jour, le journal contiendrait l'adresse des joueurs : à déclarer alors sur la page de confidentialité. La correction de SEC-10 (P1), qui lit l'adresse dans l'application, ne change rien à ce journal.
+- **Tracebacks** : `logger.exception` écrit la pile d'appels d'une erreur inattendue, sans valeurs de variables. Le message d'une exception pourrait en théorie contenir une donnée ; aucun chemin connu ne le fait, et le test de bout en bout n'en trouve pas.
+
 ### `fix(QUAL-20a): isolate tests from local .env and default OpenRouter models`
 
 **Problème.** La CI était rouge depuis le 9 décembre : 3 tests de COUT-05 passaient en local et échouaient en CI ([QUAL-20](../RAPPORT_CONTRE_AUDIT.md#qual-20)). Il y avait deux causes :

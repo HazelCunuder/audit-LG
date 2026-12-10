@@ -118,6 +118,14 @@ class AIActionProvider:
             for player_id in player_names
         }
 
+    def _who(self, player_id: str) -> str:
+        """Désignation d'un joueur dans les journaux (RGPD-07) : l'identifiant, suivi du
+        prénom seulement pour un personnage IA. Le pseudo de l'humain est une donnée
+        personnelle : il n'est jamais journalisé."""
+        if player_id in self._system_prompts:
+            return f"{player_id} ({self._player_names.get(player_id, '?')})"
+        return player_id
+
     def set_player_name(self, player_id: str, pseudo: str) -> None:
         """Déclare le pseudo d'un joueur sans prompt système (l'humain), pour qu'il
         reste lisible dans l'historique envoyé aux IA, même après sa mort."""
@@ -398,16 +406,23 @@ class AIActionProvider:
         if not isinstance(target, str) or any(p["id"] == target for p in players):
             return response
         wanted = _bare(target)
-        matches = set()
+        matches: dict[str, str] = {}
         for p in players:
             pid, pseudo = _bare(p["id"]), _bare(p["pseudo"])
-            if wanted and wanted in {pid, pseudo, f"{pid} {pseudo}", f"{pseudo} {pid}"}:
-                matches.add(p["id"])
+            if not wanted:
+                continue
+            if wanted == pid:
+                matches[p["id"]] = "par un identifiant mal écrit"
+            elif wanted == pseudo:
+                matches[p["id"]] = "par pseudo"
+            elif wanted in (f"{pid} {pseudo}", f"{pseudo} {pid}"):
+                matches[p["id"]] = "par identifiant et pseudo"
         if len(matches) != 1:
             return response
-        resolved = matches.pop()
-        logger.warning("Cible « %s » de %s ramenée à l'identifiant %s",
-                       target[:40], self._player_names.get(player_id, player_id), resolved)
+        (resolved, how), = matches.items()
+        # RGPD-07 : jamais le texte de la cible, qui est souvent le pseudo du joueur.
+        # Le journal dit seulement comment elle était écrite, pour mesurer l'écart à la consigne.
+        logger.warning("Cible de %s donnée %s, ramenée à l'identifiant %s", self._who(player_id), how, resolved)
         return {**response, "action": {**action, "target": resolved}}
 
     def get_action(self, player_id: str, context: dict) -> dict | None:
@@ -420,12 +435,12 @@ class AIActionProvider:
                 # redemande une fois ; si la fuite persiste, le message n'est pas
                 # publié, mais l'action (le vote) reste valable.
                 logger.warning("Message public du loup IA %s refusé : il révélait le salon des loups",
-                               self._player_names.get(player_id, player_id))
+                               self._who(player_id))
                 retry = user_content + "\n" + WOLF_LEAK_RETRY_INSTRUCTION
                 response = parse_response(self._client.complete(system_prompt, retry))
                 if self._is_public_wolf_leak(response, context):
                     logger.warning("Message public du loup IA %s de nouveau refusé : tour sans message",
-                                   self._player_names.get(player_id, player_id))
+                                   self._who(player_id))
                     response = {**response, "message": None}
             response = self._resolve_target(response, context, player_id)
             return self._replace_ids_in_message(response, context)

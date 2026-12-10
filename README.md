@@ -33,7 +33,7 @@ Fournisseurs LLM : Groq (palier gratuit, liste de modèles) puis OpenRouter (mod
 
 ## Installation
 
-Prérequis : **Python 3.12** (version utilisée en production) et un accès réseau au premier `tailwind build`, qui télécharge l'exécutable Tailwind.
+Prérequis : **Python 3.12** (version utilisée en production) et un accès réseau au premier `tailwind build`, qui télécharge l'exécutable Tailwind dans la version figée par `TAILWIND_CLI_VERSION` (`config/settings.py`). Pour changer de version, mettre à jour ce réglage et l'empreinte SHA-256 vérifiée dans `render.yaml`.
 
 ```bash
 python -m venv .venv && source .venv/bin/activate

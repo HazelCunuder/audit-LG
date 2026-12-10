@@ -207,6 +207,10 @@ MINIMUM_AGE = int(os.environ.get("MINIMUM_AGE", "15"))
 FAKE_AI = os.environ.get("FAKE_AI", "0") == "1"
 FAKE_AI_DELAY_S = float(os.environ.get("FAKE_AI_DELAY_S", "0.4"))
 
+# SEC-19 : version figée de l'exécutable Tailwind. Avec « latest », chaque build
+# téléchargeait la dernière version publiée, sans contrôle. render.yaml vérifie
+# aussi son empreinte SHA-256 avant de l'exécuter : à mettre à jour avec la version.
+TAILWIND_CLI_VERSION = "4.3.5"
 TAILWIND_CLI_SRC_CSS = str(BASE_DIR / "game" / "styles" / "source.css")
 TAILWIND_CLI_DIST_CSS = "css/tailwind.css"
 TAILWIND_CLI_ASSETS_ROOT = str(BASE_DIR / "assets")

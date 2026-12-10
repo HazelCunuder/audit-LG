@@ -117,37 +117,90 @@ def max_games_per_ip() -> int:
 
 
 class StartLimiter:
-    """Compte les parties lancées par adresse IP sur une fenêtre glissante d'une heure."""
+    """Compte les parties lancées par adresse IP sur une fenêtre glissante d'une heure.
+
+    RGPD-06 : chaque adresse est effacée à la fin de la fenêtre, même si plus personne ne
+    vient sur le site. Un seul minuteur suffit : il vise le lancement le plus ancien, puis
+    se réarme tant qu'il reste des adresses.
+    """
 
     def __init__(self, window_s: float = START_WINDOW_S):
         self.window_s = window_s
         self._lock = threading.Lock()
         self._starts: dict[str, deque] = {}
+        self._timer: threading.Timer | None = None
 
-    def _prune(self, ip: str, now: float) -> deque:
-        starts = self._starts.setdefault(ip, deque())
-        while starts and starts[0] <= now - self.window_s:
-            starts.popleft()
-        if not starts:
-            del self._starts[ip]
-            return deque()
-        return starts
+    def reserve(self, ip: str, limit: int) -> bool:
+        """Vérifie la limite et compte le lancement d'un seul geste : deux lancements
+        simultanés ne peuvent pas la dépasser. Sans limite, l'adresse n'est pas gardée."""
+        if limit <= 0:
+            return True
+        with self._lock:
+            if self._count(ip) >= limit:
+                return False
+            self._add(ip)
+            return True
+
+    def release(self, ip: str) -> None:
+        """Annule la dernière réservation de cette adresse (la partie n'a pas été lancée)."""
+        with self._lock:
+            starts = self._starts.get(ip)
+            if starts:
+                starts.pop()
+                if not starts:
+                    del self._starts[ip]
 
     def allowed(self, ip: str, limit: int) -> bool:
         if limit <= 0:
             return True
         with self._lock:
-            return len(self._prune(ip, time.monotonic())) < limit
+            return self._count(ip) < limit
 
     def record(self, ip: str) -> None:
         with self._lock:
-            now = time.monotonic()
-            self._prune(ip, now)
-            self._starts.setdefault(ip, deque()).append(now)
+            self._add(ip)
 
     def clear(self) -> None:
         with self._lock:
             self._starts.clear()
+            if self._timer:
+                self._timer.cancel()
+                self._timer = None
+
+    # Les méthodes ci-dessous s'appellent sous self._lock.
+    def _count(self, ip: str) -> int:
+        self._forget_expired()
+        return len(self._starts.get(ip, ()))
+
+    def _add(self, ip: str) -> None:
+        self._forget_expired()
+        self._starts.setdefault(ip, deque()).append(time.monotonic())
+        if self._timer is None:
+            self._arm_timer()
+
+    def _forget_expired(self) -> None:
+        limit = time.monotonic() - self.window_s
+        for ip, starts in list(self._starts.items()):
+            while starts and starts[0] <= limit:
+                starts.popleft()
+            if not starts:
+                del self._starts[ip]
+
+    def _arm_timer(self) -> None:
+        oldest = min(starts[0] for starts in self._starts.values())
+        delay = max(0.0, oldest + self.window_s - time.monotonic())
+        self._timer = threading.Timer(delay, self._on_timer)
+        self._timer.daemon = True
+        self._timer.start()
+
+    def _on_timer(self) -> None:
+        with self._lock:
+            if threading.current_thread() is not self._timer:
+                return  # minuteur annulé par clear() alors qu'il se déclenchait
+            self._timer = None
+            self._forget_expired()
+            if self._starts:
+                self._arm_timer()
 
 
 NIGHT_FALLS_TEXT = "🌙 La nuit tombe, le village s'endort…"

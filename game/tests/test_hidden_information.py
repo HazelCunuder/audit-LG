@@ -15,7 +15,6 @@ ajouté plus tard à l'état qui dépendrait d'un secret.
 import json
 import random
 import threading
-import unittest
 from unittest import mock
 
 from django.test import SimpleTestCase, override_settings
@@ -60,7 +59,9 @@ def observed_night(heal_left=True, poison_left=True, wolf_disagreements=0, seed=
     """Joue la nuit 2 d'une partie où l'humain est villageois ; renvoie ce qu'a vu son navigateur."""
     session.abandon()
     session.reset()
-    engine = GameEngine(rng=random.Random(seed))
+    # Comme sur le serveur (session.start) : la phase de la sorcière a une durée minimale (FON-11).
+    engine = GameEngine(rng=random.Random(seed), witch_phase_s=0.05,
+                        wait=lambda seconds: session._wait_witch_phase(session._stop, seconds))
     state = engine.start("Humain", Role.VILLAGEOIS)
     state.cycle = 2  # nuit 2 : les loups IA sont consultés, la sorcière IA a droit au poison
     witch = next(p for p in state.players.values() if p.role == Role.SORCIERE)
@@ -125,11 +126,7 @@ class HiddenInformationTests(SimpleTestCase):
         self.assertEqual(dawn[0], dawn[1])
         self.assertEqual(dawn[0], dawn[2])
 
-    @unittest.expectedFailure
     def test_a_witch_without_any_potion_is_invisible(self):
-        # FAILLE NON CORRIGÉE (trouvée par ce test, 2026-12-09) : sans aucune potion,
-        # la sorcière n'est pas appelée, et la phase « Nuit — la sorcière » ne dure
-        # qu'un instant ; avec une potion, elle dure le temps d'un appel d'IA (plusieurs
-        # secondes). Le joueur déduit qu'elle n'a plus rien. Retirer le décorateur
-        # avec la correction (par exemple une durée minimale fixe pour chaque phase de nuit).
+        # FON-11 : sans potion, la sorcière n'est pas appelée. Sa phase doit quand même
+        # s'afficher (durée : tests/engine/test_witch_phase_duration.py).
         self.assertSameView(observed_night(), observed_night(heal_left=False, poison_left=False), "aucune potion")

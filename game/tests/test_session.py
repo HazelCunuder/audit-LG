@@ -1,4 +1,5 @@
 import time
+from unittest.mock import patch
 
 from django.test import SimpleTestCase, override_settings
 
@@ -604,7 +605,12 @@ class NightSecrecyTests(SimpleTestCase):
         session.abandon()
         session.start("owner", "Moi")
         self.assertEqual(session.engine.witch_phase_s, 7.5)
-        self.assertEqual(session.engine.wait, session._stop.wait)
+        session._stop.set()  # comme un abandon : l'attente doit rendre la main aussitôt
+        with patch.object(session, "_notify") as notify:
+            started = time.monotonic()
+            session.engine.wait(30)
+        self.assertLess(time.monotonic() - started, 5)
+        notify.assert_called()  # la phase s'affiche même si la sorcière n'est pas appelée
 
 
 @override_settings(FAKE_AI=True, FAKE_AI_DELAY_S=0, PHASE_PAUSE_S=0, HUMAN_TIMEOUT_S=0.05, DEBATE_DURATION_S=5)

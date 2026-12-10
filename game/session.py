@@ -382,7 +382,8 @@ class GameSession:
             self.owner = owner
             gen, stop = self._gen, self._stop
             self.engine = GameEngine(debate_duration_s=settings.DEBATE_DURATION_S, rng=random.Random(),
-                                     witch_phase_s=settings.WITCH_PHASE_S, wait=stop.wait)
+                                     witch_phase_s=settings.WITCH_PHASE_S,
+                                     wait=lambda seconds: self._wait_witch_phase(stop, seconds))
             state = self.engine.start(pseudo, human_role)
             self.human = HumanProvider(
                 settings.HUMAN_TIMEOUT_S, on_change=self._notify,
@@ -566,6 +567,15 @@ class GameSession:
                         logger.info("Partie %s terminée", game_id)
             if current:
                 self.publish()
+
+    def _wait_witch_phase(self, stop: threading.Event, seconds: float) -> None:
+        """Attend la fin de la phase de la sorcière, sauf abandon (FON-11).
+
+        Sans potion, elle n'est pas appelée : aucun tour ne signale le changement de
+        phase, et « Nuit — la sorcière » s'affichait jusqu'à une seconde plus tard
+        (WATCH_FALLBACK_S). Ce retard suffisait à révéler qu'elle n'a plus rien."""
+        self._notify()
+        stop.wait(seconds)
 
     # --- diffusion ----------------------------------------------------------
     def _notify(self) -> None:

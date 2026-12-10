@@ -21,6 +21,30 @@ L'identifiant et le niveau sont des propositions, à valider avec l'équipe.
 
 Les commits sont listés du plus récent au plus ancien. Chaque entrée reprend le message de commit, puis le détail.
 
+### `fix(FON-11): afficher la phase de la sorcière sans retard quand elle n'a plus de potion`
+
+**Problème** ([FON-11](../RAPPORT_CONTRE_AUDIT.md#fon-11), complément au correctif de P3 `2fc32f5`). La phase a maintenant une durée fixe dans le moteur. Mais une sorcière sans potion n'est pas appelée, donc rien ne signalait le changement de phase : « Nuit — la sorcière » s'affichait jusqu'à une seconde en retard, ce qui révélait encore qu'elle n'avait plus rien.
+
+**Changements.**
+
+| Zone | Fichiers | Changement |
+|---|---|---|
+| Diffusion | `game/session.py` | L'attente de la phase de la sorcière signale d'abord le changement d'état. Un abandon l'interrompt toujours. |
+| Tests | `game/tests/test_hidden_information.py`, `game/tests/test_session.py` | Le test « sorcière sans potion » n'est plus un échec attendu. Il utilise la même attente que le serveur. |
+| Preuve | `audit/preuves/scripts/fon11_duree_phase_sorciere.py` | Mesure ce que la session diffuse, et non plus les seuls appels de la sorcière, qui ignoraient la durée fixe. |
+
+**Preuve rejouée sur trois versions** (appel d'IA de 0,3 s, phase de 1,5 s), durée d'affichage avec deux, une et zéro potion :
+
+| Version | Deux | Une | Zéro | Verdict |
+|---|---|---|---|---|
+| Avant P3 (`44de767`) | 0,60 s | 0,30 s | 0 s | Faille confirmée |
+| Correctif P3 seul (`ff90367`) | 1,40 s | 1,50 s | 0,70 s | Faille confirmée |
+| Avec ce commit | 1,50 s | 1,40 s | 1,50 s | Non reproduit |
+
+**Limites.** Il reste un écart de 0,1 s au plus, dû au regroupement des envois. Et des appels d'IA plus longs que `WITCH_PHASE_S` (12 s) restent perceptibles, comme indiqué dans `config/settings.py`.
+
+---
+
 ### `fix(FON-22): revenir à l'accueil quand la partie n'existe plus après une coupure`
 
 **Problème** (FON-22, section 1). Le serveur refuse la connexion d'une partie disparue avant de l'accepter. Le navigateur reçoit alors le code 1006, le même que pour une coupure réseau, et réessaie sans fin. Même chose après un redémarrage du serveur.

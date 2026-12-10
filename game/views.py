@@ -1,3 +1,4 @@
+import logging
 import random
 import re
 import secrets
@@ -14,7 +15,9 @@ from agents.provider import NARRATEUR_LABEL
 from engine.models import Role
 from engine.roster import PRENOMS, new_game as new_roster
 from game.session import max_games_per_ip, session, start_limiter
+from monitoring.daily_budget import daily_budget_reached
 
+logger = logging.getLogger(__name__)
 MAX_PSEUDO_LEN = 20
 # Liste blanche (SEC-04) : lettres latines, accentuées comprises, chiffres, espace,
 # apostrophe et tiret. Les autres alphabets sont refusés : un « а » cyrillique
@@ -131,6 +134,8 @@ def home(request):
     busy = session.active and session.running and not mine
     return render(request, "game/home.html", {
         "busy": busy,
+        # COUT-06 : inutile de proposer une partie que les IA ne pourraient pas jouer.
+        "ai_quota_reached": not busy and daily_budget_reached(cached=True),
         "can_resume": mine and session.running and not session.finished,
         "error": request.GET.get("erreur"),
         "roles": ROLE_CHOICES,
@@ -150,6 +155,10 @@ def new_game(request):
     ip, limit = _client_ip(request), max_games_per_ip()
     if not start_limiter.allowed(ip, limit):  # SEC-02 : limite de parties par IP et par heure
         return redirect("/?erreur=limite")
+    if daily_budget_reached():  # COUT-06 : quota d'IA du site épuisé pour la journée
+        logger.warning("Budget quotidien d'IA atteint (limite %d jetons sur 24 h) : nouvelle partie refusée",
+                       settings.AI_DAILY_TOKEN_BUDGET)
+        return redirect("/?erreur=quota")
     key = _owner(request) or secrets.token_urlsafe(16)
     request.session["player_key"] = key
     if not session.start(key, pseudo, human_role):

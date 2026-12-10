@@ -70,7 +70,7 @@ Toutes sont décrites dans `.env.example`.
 |---|---|
 | `GROQ_API_KEY` / `GROQ_MODELS` | Fournisseur principal (sans clé : OpenRouter seul). Sans aucune des deux clés (et sans `FAKE_AI=1`) : avertissement `game.W001` au lancement en développement, erreur `game.E002` qui fait échouer le build de production (`check --deploy`) |
 | `OPENROUTER_API_KEY` | Clé OpenRouter (secours, palier gratuit). Sans clé, OpenRouter n'est jamais appelé |
-| `OPENROUTER_MODELS` | Modèles séparés par des virgules, essayés dans l'ordre |
+| `OPENROUTER_MODELS` | Modèles séparés par des virgules, essayés dans l'ordre (vide : les deux modèles Gemma gratuits de `render.yaml`) |
 | `DJANGO_DEBUG` | `1` en local uniquement |
 | `DJANGO_SECRET_KEY` | **Obligatoire hors DEBUG** : sans elle, le serveur refuse de démarrer ; une clé triviale (moins de 32 caractères ou de 5 caractères distincts) fait échouer le build (`config.E002`). Sur Render, générée automatiquement |
 | `DJANGO_ADMIN_URL` | Adresse de l'admin (ex. `gestion-7f3k2`) ; `admin` par défaut en local ; **obligatoire en production** : sans elle, `check --deploy` lève l'erreur `config.E001` et le build échoue |
@@ -86,6 +86,7 @@ Toutes sont décrites dans `.env.example`.
 | `GAME_STALL_S` | Partie en cours sans avancée depuis ce délai : `/healthz/` répond 503 et Render redémarre le service (300 s par défaut, 60 s minimum) |
 | `AI_CALLS_ENABLED` | `0` coupe tous les appels IA (personnages scriptés), même si la base est expirée ; coupe-circuit de secours, l'admin restant le levier normal |
 | `AI_TOKEN_BUDGET` | Jetons maximum par partie (150 000 par défaut) ; au-delà, les IA passent leur tour et le joueur est prévenu |
+| `AI_DAILY_TOKEN_BUDGET` | Jetons maximum de tout le site sur 24 heures glissantes (par défaut, le quota gratuit de Groq moins `AI_TOKEN_BUDGET` : 450 000) ; au-delà, l'accueil l'annonce et aucune nouvelle partie n'est lancée |
 | `PHASE_PAUSE_S` | Pause entre deux phases (2,5 s) |
 | `WITCH_PHASE_S` | Durée minimale de la phase d'une sorcière IA, pour ne pas trahir ses potions (12 s) |
 | `IDLE_ABANDON_S` | Délai sans fenêtre de jeu ouverte avant d'abandonner la partie (30 s) |

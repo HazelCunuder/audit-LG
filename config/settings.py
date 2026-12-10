@@ -10,11 +10,16 @@ from pathlib import Path
 import dj_database_url
 from django.core.exceptions import ImproperlyConfigured
 
-from agents.client import DEFAULT_TOKEN_BUDGET
+from agents.client import DEFAULT_TOKEN_BUDGET, default_daily_token_budget
 from dotenv import load_dotenv
 
 BASE_DIR = Path(__file__).resolve().parent.parent
-load_dotenv(BASE_DIR / ".env")
+# Le fichier .env du poste sert au développement local. Les réglages de test
+# (config/settings_test.py) le désactivent avec DJANGO_DOTENV=0 : sinon les tests
+# dépendraient des clés et des modèles de chacun, et passeraient en local tout en
+# échouant en CI (QUAL-20).
+if os.environ.get("DJANGO_DOTENV", "1") != "0":
+    load_dotenv(BASE_DIR / ".env")
 
 def _env_number(name: str, default, minimum, cast):
     raw = os.environ.get(name, "").strip()
@@ -206,6 +211,11 @@ AI_TOKEN_BUDGET = env_int("AI_TOKEN_BUDGET", DEFAULT_TOKEN_BUDGET)
 # /healthz/, et Render redémarre le service. Bien au-dessus de l'attente légitime la
 # plus longue (délai humain de 75 s, tour d'IA de 40 s au plus avec la relance).
 GAME_STALL_S = env_int("GAME_STALL_S", 300, minimum=60)
+# Budget de jetons de tout le site sur 24 heures glissantes (COUT-06) : au-delà,
+# l'accueil l'annonce et aucune nouvelle partie n'est lancée. Le quota gratuit des
+# fournisseurs est partagé par tous les joueurs. Par défaut : quota gratuit de Groq
+# moins un budget de partie (450 000). 0 = aucune nouvelle partie.
+AI_DAILY_TOKEN_BUDGET = env_int("AI_DAILY_TOKEN_BUDGET", default_daily_token_budget(AI_TOKEN_BUDGET))
 # Sans client WebSocket connecté depuis ce délai, la partie est abandonnée (économise les jetons IA).
 IDLE_ABANDON_S = env_float("IDLE_ABANDON_S", 30.0, minimum=0.1)
 PHASE_PAUSE_S = env_float("PHASE_PAUSE_S", 2.5)

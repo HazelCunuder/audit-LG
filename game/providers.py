@@ -451,8 +451,10 @@ def build_ai_provider(state, fake: bool, fake_delay_s: float = 0.4, health: AIHe
     if not configured:
         # Aucun fournisseur : chaque tour échoue aussitôt, sans requête, et le
         # bandeau « IA injoignables » s'affiche. Signalé aussi par `manage.py check`.
-        logger.error("Aucune clé GROQ_API_KEY ni OPENROUTER_API_KEY : les IA ne peuvent pas jouer "
-                     "(FAKE_AI=1 pour une IA scriptée).")
+        logger.error("Aucun fournisseur d'IA utilisable (%s) : les IA ne peuvent pas jouer "
+                     "(FAKE_AI=1 pour une IA scriptée).",
+                     " ; ".join(f"{type(c).__name__.removesuffix('Client')} : {c.missing_configuration}"
+                               for c in providers))
         configured = providers[:1]
     client = configured[0] if len(configured) == 1 else FallbackClient(configured)
 

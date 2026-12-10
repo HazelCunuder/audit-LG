@@ -2,11 +2,24 @@
 
 Hors DEBUG, config/settings.py refuse de démarrer sans DJANGO_SECRET_KEY
 (SEC-03) : les tests reçoivent une clé jetable, jamais utilisée ailleurs.
+
+Les tests doivent donner le même résultat sur tous les postes et en CI (QUAL-20) :
+- le .env du poste n'est pas lu ;
+- les clés et listes de modèles des fournisseurs d'IA sont retirées de
+  l'environnement : aucun test ne peut appeler un vrai fournisseur, et un test
+  qui en a besoin les fixe lui-même (mock.patch.dict) ;
+- l'IA scriptée est active, comme en CI. FAKE_AI est fixé dans l'environnement,
+  et pas seulement dans les réglages : les tests qui lancent Django dans un process
+  neuf (tests/test_settings.py) le voient aussi, comme en CI.
 """
 
 import os
 
 os.environ.setdefault("DJANGO_SECRET_KEY", "cle-de-test-uniquement-ne-pas-utiliser-en-production")
+os.environ["DJANGO_DOTENV"] = "0"
+os.environ["FAKE_AI"] = "1"
+for _name in ("GROQ_API_KEY", "GROQ_MODELS", "OPENROUTER_API_KEY", "OPENROUTER_MODELS"):
+    os.environ.pop(_name, None)
 
 from config.settings import *  # noqa: E402, F403
 

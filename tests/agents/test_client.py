@@ -77,10 +77,11 @@ def test_models_env_var_is_split_on_commas_and_whitespace_trimmed(monkeypatch):
     client = OpenRouterClient(api_key="k", session=FakeSession([]))
     assert client.models == ["m/free", "m2/free"]
 
-def test_no_models_env_var_produces_an_empty_list(monkeypatch):
+def test_no_models_env_var_uses_the_default_models(monkeypatch):
+    # QUAL-20 : avant, la liste était vide et une clé OpenRouter seule ne servait à rien.
     monkeypatch.delenv("OPENROUTER_MODELS", raising=False)
     client = OpenRouterClient(api_key="k", session=FakeSession([]))
-    assert client.models == []
+    assert client.models == list(OpenRouterClient.DEFAULT_MODELS)
 
 def test_complete_raises_openroutererror_on_malformed_200_response():
     session = FakeSession([FakeResponse(200, {"choices": []})])
@@ -578,3 +579,47 @@ def test_client_without_key_fails_without_sending_anything(client_cls, key, monk
 def test_client_without_models_is_not_configured():
     assert not GroqClient(models=[], api_key="k").configured
     assert GroqClient(models=["m"], api_key=" k ").api_key == "k"
+
+
+# --- QUAL-20 : configuration indépendante du .env, raison explicite --------------
+
+@pytest.mark.parametrize(("client_cls", "kwargs", "expected"), [
+    (GroqClient, {"models": ["m"], "api_key": None}, "GROQ_API_KEY vide"),
+    (OpenRouterClient, {"models": ["m"], "api_key": ""}, "OPENROUTER_API_KEY vide"),
+    (GroqClient, {"models": [], "api_key": "k"}, "aucun modèle utilisable dans GROQ_MODELS"),
+    (OpenRouterClient, {"models": ["openrouter/free"], "api_key": "k"},
+     "aucun modèle utilisable dans OPENROUTER_MODELS"),
+    (OpenRouterClient, {"models": ["m"], "api_key": "k"}, None),
+])
+def test_missing_configuration_names_the_variable_to_fix(client_cls, kwargs, expected, monkeypatch):
+    monkeypatch.delenv(client_cls.API_KEY_ENV_VAR, raising=False)
+    client = client_cls(**kwargs)
+    assert client.missing_configuration == expected
+    assert client.configured is (expected is None)
+
+
+@pytest.mark.parametrize("client_cls", [GroqClient, OpenRouterClient])
+def test_key_alone_is_enough_to_configure_a_provider(client_cls, monkeypatch):
+    monkeypatch.delenv(client_cls.MODELS_ENV_VAR, raising=False)
+    client = client_cls(api_key="k")
+    assert client.models == list(client_cls.DEFAULT_MODELS)
+    assert client.configured
+
+
+def test_openrouter_default_models_match_the_deployment_configuration():
+    # Une seule liste de secours : render.yaml et .env.example disent la même chose que le code.
+    import re
+    from pathlib import Path
+    root = Path(__file__).resolve().parents[2]
+    expected = ",".join(OpenRouterClient.DEFAULT_MODELS)
+    assert OpenRouterClient.DEFAULT_MODELS
+    env_example = re.search(r"^OPENROUTER_MODELS=(.*)$", (root / ".env.example").read_text(encoding="utf-8"), re.M)
+    render = re.search(r"key: OPENROUTER_MODELS\n\s+value: (.*)$", (root / "render.yaml").read_text(encoding="utf-8"), re.M)
+    assert env_example.group(1).strip() == expected
+    assert render.group(1).strip() == expected
+
+
+def test_message_of_a_refused_call_names_the_missing_variable(monkeypatch):
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+    with pytest.raises(OpenRouterError, match="OPENROUTER_API_KEY vide"):
+        OpenRouterClient(models=["m"], session=FakeSession([])).complete("s", "u")

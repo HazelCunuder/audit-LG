@@ -10,9 +10,16 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def run_settings(code: str, **env: str) -> subprocess.CompletedProcess:
+def subprocess_env(**env: str) -> dict:
+    """Environnement d'un process neuf qui charge les réglages de production : sans les
+    variables DJANGO_* du test en cours, et sans le .env du poste (QUAL-20). Sinon, une
+    DJANGO_SECRET_KEY écrite dans le .env d'un développeur fausse ces tests en local."""
     clean = {k: v for k, v in os.environ.items() if not k.startswith("DJANGO_")}
-    clean.update(DJANGO_SETTINGS_MODULE="config.settings", **env)
+    return {**clean, "DJANGO_DOTENV": "0", **env}
+
+
+def run_settings(code: str, **env: str) -> subprocess.CompletedProcess:
+    clean = subprocess_env(DJANGO_SETTINGS_MODULE="config.settings", **env)
     return subprocess.run(
         [sys.executable, "-c", "import django; django.setup(); from django.conf import settings; " + code],
         cwd=ROOT, env=clean, capture_output=True, text=True,
@@ -62,14 +69,21 @@ PRODUCTION_ENV = {
 AI_ENV = ("FAKE_AI", "GROQ_API_KEY", "OPENROUTER_API_KEY", "GROQ_MODELS", "OPENROUTER_MODELS")
 
 
+def deploy_env(**env: str) -> dict:
+    """Environnement de `check --deploy` : celui de subprocess_env (sans .env ni
+    variables DJANGO_*, QUAL-20 a), sans les variables d'IA du poste, et avec l'IA
+    scriptée (QUAL-20 c) : seuls les contrôles de sécurité et de configuration comptent."""
+    base = {k: v for k, v in subprocess_env().items() if k not in AI_ENV}
+    return {**base, "FAKE_AI": "1", **env}
+
+
 def test_check_deploy_has_no_security_warning():
     # QUAL-20 c : `FAKE_AI` était hérité de l'environnement ; sans lui ni clé d'IA,
     # game.E002 faisait échouer le test. On le fixe : seuls les contrôles de sécurité comptent ici.
-    inherited = {k: v for k, v in os.environ.items() if not k.startswith("DJANGO_") and k not in AI_ENV}
     result = subprocess.run(
         [sys.executable, "manage.py", "check", "--deploy"],
         cwd=ROOT, capture_output=True, text=True,
-        env={**inherited, **PRODUCTION_ENV, "FAKE_AI": "1"},
+        env=deploy_env(**PRODUCTION_ENV),
     )
     output = result.stdout + result.stderr
     assert result.returncode == 0, output
@@ -83,8 +97,7 @@ def test_check_deploy_fails_the_build_on_the_default_admin_url():
     result = subprocess.run(
         [sys.executable, "manage.py", "check", "--deploy", "--fail-level", "ERROR"],
         cwd=ROOT, capture_output=True, text=True,
-        env={**{k: v for k, v in os.environ.items() if not k.startswith("DJANGO_")},
-             "DJANGO_DEBUG": "0", "DJANGO_SECRET_KEY": "cle-longue-et-aleatoire-" + "k3Yq9" * 10},
+        env=subprocess_env(DJANGO_DEBUG="0", DJANGO_SECRET_KEY="cle-longue-et-aleatoire-" + "k3Yq9" * 10),
     )
     assert "config.E001" in result.stdout + result.stderr
     assert result.returncode != 0
@@ -104,10 +117,9 @@ def test_health_check_is_not_redirected_to_https():
 
 
 def _check_deploy(**env):
-    base = {k: v for k, v in os.environ.items() if not k.startswith("DJANGO_") and k not in AI_ENV}
     return subprocess.run(
         [sys.executable, "manage.py", "check", "--deploy", "--fail-level", "ERROR"],
-        cwd=ROOT, capture_output=True, text=True, env={**base, **PRODUCTION_ENV, "FAKE_AI": "1", **env},
+        cwd=ROOT, capture_output=True, text=True, env=deploy_env(**{**PRODUCTION_ENV, **env}),
     )
 
 

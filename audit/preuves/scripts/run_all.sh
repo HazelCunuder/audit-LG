@@ -11,6 +11,7 @@ for script in \
   perf01_latence_pire_cas cout01_debat_sans_plafond cout_mesure_partie \
   agents_sorties_non_controlees fon01_compteur_nuit fon10_regles_victoire \
   rgpd04_conservation verifications_complementaires cout03_taille_prompt fon09_regles_revelation \
+  sec10_limite_ip_proxy sec11_pseudo_antislash fon11_duree_phase_sorciere \
   qual03_tests_mutation; do
   echo "=================== $script"
   "$PY" -W ignore "audit/preuves/scripts/$script.py" 2>&1 \

@@ -152,20 +152,23 @@ def new_game(request):
     if is_blocked(pseudo):
         return redirect("/?erreur=pseudo-refuse")
     human_role = CHOOSABLE_ROLES.get(request.POST.get("role", ""))  # absent ou « aleatoire » : tirage au sort
-    ip, limit = _client_ip(request), max_games_per_ip()
-    if not start_limiter.allowed(ip, limit):  # SEC-02 : limite de parties par IP et par heure
-        return redirect("/?erreur=limite")
     if daily_budget_reached():  # COUT-06 : quota d'IA du site épuisé pour la journée
         logger.warning("Budget quotidien d'IA atteint (limite %d jetons sur 24 h) : nouvelle partie refusée",
                        settings.AI_DAILY_TOKEN_BUDGET)
         return redirect("/?erreur=quota")
-    key = _owner(request) or secrets.token_urlsafe(16)
-    request.session["player_key"] = key
-    if not session.start(key, pseudo, human_role):
-        return redirect("home")
-    if limit > 0:
-        start_limiter.record(ip)
-    return redirect("play")
+    # Après le budget quotidien : un lancement refusé faute de quota ne compte pas dans la limite par IP.
+    ip, limit = _client_ip(request), max_games_per_ip()
+    if not start_limiter.reserve(ip, limit):  # SEC-02 : limite de parties par IP et par heure
+        return redirect("/?erreur=limite")
+    started = False
+    try:
+        key = _owner(request) or secrets.token_urlsafe(16)
+        request.session["player_key"] = key
+        started = session.start(key, pseudo, human_role)
+    finally:
+        if not started and limit > 0:
+            start_limiter.release(ip)  # partie non lancée : elle ne compte pas
+    return redirect("play" if started else "home")
 
 
 def play(request):

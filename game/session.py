@@ -55,8 +55,17 @@ WINNER_TITLES = {Camp.LOUPS: "Les Loups-Garous gagnent !", Camp.VILLAGEOIS: "Le 
 NIGHT_PHASES = (Phase.NUIT_LOUPS, Phase.NUIT_SORCIERE)
 
 
+NO_CALLS = {"model": None, "calls": 0, "total_tokens": 0}
+
+
 def _add_call(stats: dict, model: str, tokens: int) -> dict:
     return {"model": model, "calls": stats["calls"] + 1, "total_tokens": stats["total_tokens"] + tokens}
+
+
+def _merge_calls(stats: dict, new: dict) -> dict:
+    return {"model": new["model"], "calls": stats["calls"] + new["calls"],
+            "total_tokens": stats["total_tokens"] + new["total_tokens"]}
+
 
 # Garde-fous contre les parties fantômes (SEC-02). Réglables dans les settings
 # sans y être obligatoires : la valeur par défaut s'applique si le réglage manque.
@@ -67,6 +76,13 @@ START_WINDOW_S = 3600
 # RGPD-04 : durée pendant laquelle une partie terminée reste en mémoire (écran de fin),
 # avant d'être effacée. Une partie abandonnée est effacée immédiatement.
 DEFAULT_GAME_RETENTION_S = 10 * 60
+
+# FON-13 : codes de fermeture du WebSocket. Quand le serveur coupe la partie de lui-même,
+# le code dit pourquoi, et play.js affiche la raison sur l'accueil (`?erreur=`).
+CLOSE_FORBIDDEN = 4403  # accès refusé, partie remplacée ou abandonnée par le joueur
+CLOSE_INACTIVE = 4410
+CLOSE_MAX_DURATION = 4411
+CLOSE_ERASED = 4412  # partie terminée, effacée après le délai de conservation
 
 
 def game_retention_s() -> float:
@@ -119,37 +135,90 @@ def max_games_per_ip() -> int:
 
 
 class StartLimiter:
-    """Compte les parties lancées par adresse IP sur une fenêtre glissante d'une heure."""
+    """Compte les parties lancées par adresse IP sur une fenêtre glissante d'une heure.
+
+    RGPD-06 : chaque adresse est effacée à la fin de la fenêtre, même si plus personne ne
+    vient sur le site. Un seul minuteur suffit : il vise le lancement le plus ancien, puis
+    se réarme tant qu'il reste des adresses.
+    """
 
     def __init__(self, window_s: float = START_WINDOW_S):
         self.window_s = window_s
         self._lock = threading.Lock()
         self._starts: dict[str, deque] = {}
+        self._timer: threading.Timer | None = None
 
-    def _prune(self, ip: str, now: float) -> deque:
-        starts = self._starts.setdefault(ip, deque())
-        while starts and starts[0] <= now - self.window_s:
-            starts.popleft()
-        if not starts:
-            del self._starts[ip]
-            return deque()
-        return starts
+    def reserve(self, ip: str, limit: int) -> bool:
+        """Vérifie la limite et compte le lancement d'un seul geste : deux lancements
+        simultanés ne peuvent pas la dépasser. Sans limite, l'adresse n'est pas gardée."""
+        if limit <= 0:
+            return True
+        with self._lock:
+            if self._count(ip) >= limit:
+                return False
+            self._add(ip)
+            return True
+
+    def release(self, ip: str) -> None:
+        """Annule la dernière réservation de cette adresse (la partie n'a pas été lancée)."""
+        with self._lock:
+            starts = self._starts.get(ip)
+            if starts:
+                starts.pop()
+                if not starts:
+                    del self._starts[ip]
 
     def allowed(self, ip: str, limit: int) -> bool:
         if limit <= 0:
             return True
         with self._lock:
-            return len(self._prune(ip, time.monotonic())) < limit
+            return self._count(ip) < limit
 
     def record(self, ip: str) -> None:
         with self._lock:
-            now = time.monotonic()
-            self._prune(ip, now)
-            self._starts.setdefault(ip, deque()).append(now)
+            self._add(ip)
 
     def clear(self) -> None:
         with self._lock:
             self._starts.clear()
+            if self._timer:
+                self._timer.cancel()
+                self._timer = None
+
+    # Les méthodes ci-dessous s'appellent sous self._lock.
+    def _count(self, ip: str) -> int:
+        self._forget_expired()
+        return len(self._starts.get(ip, ()))
+
+    def _add(self, ip: str) -> None:
+        self._forget_expired()
+        self._starts.setdefault(ip, deque()).append(time.monotonic())
+        if self._timer is None:
+            self._arm_timer()
+
+    def _forget_expired(self) -> None:
+        limit = time.monotonic() - self.window_s
+        for ip, starts in list(self._starts.items()):
+            while starts and starts[0] <= limit:
+                starts.popleft()
+            if not starts:
+                del self._starts[ip]
+
+    def _arm_timer(self) -> None:
+        oldest = min(starts[0] for starts in self._starts.values())
+        delay = max(0.0, oldest + self.window_s - time.monotonic())
+        self._timer = threading.Timer(delay, self._on_timer)
+        self._timer.daemon = True
+        self._timer.start()
+
+    def _on_timer(self) -> None:
+        with self._lock:
+            if threading.current_thread() is not self._timer:
+                return  # minuteur annulé par clear() alors qu'il se déclenchait
+            self._timer = None
+            self._forget_expired()
+            if self._starts:
+                self._arm_timer()
 
 
 NIGHT_FALLS_TEXT = "🌙 La nuit tombe, le village s'endort…"
@@ -194,6 +263,10 @@ class GameSession:
         self._lock = threading.Lock()
         # Un seul envoi à la fois : un état plus ancien ne peut pas partir après un plus récent.
         self._publish_lock = threading.Lock()
+        # Protège les compteurs d'IA ET le changement de partie (`_gen`) : un appel en retard
+        # ne peut pas s'ajouter aux compteurs de la partie suivante (QUAL-29).
+        # Toujours pris après self._lock, jamais avant.
+        self._stats_lock = threading.Lock()
         # Ce qui suit appartient au serveur, pas à une partie : créé une seule fois ici,
         # jamais remis à zéro par reset() (QUAL-05 : reset() les conservait via getattr).
         # Boucle asyncio du serveur, enregistrée par les consumers (voir publish).
@@ -208,6 +281,8 @@ class GameSession:
         self._idle_timer: threading.Timer | None = None
         self._max_timer: threading.Timer | None = None
         self._purge_timer: threading.Timer | None = None
+        # Dernière partie coupée par le serveur : (identifiant, code de fermeture), FON-13.
+        self._last_cut: tuple[str | None, int] = (None, CLOSE_FORBIDDEN)
         self.reset()
 
     def reset(self) -> None:
@@ -222,13 +297,7 @@ class GameSession:
         self.ai_health = AIHealth()
         # Dernier état « IA injoignables » montré de jour : affiché tel quel la nuit (FON-11).
         self._ai_down_at_dusk = False
-        # Modèle utilisé et jetons cumulés de toute la partie (nuits comprises).
-        self.ai_stats = {"model": None, "calls": 0, "total_tokens": 0}
-        # Ce qui est affiché au joueur pendant la partie : les appels de jour seulement.
-        # Les appels de nuit ne sont ajoutés qu'à la fin de la partie (FON-01).
-        self._day_ai_stats = {"model": None, "calls": 0, "total_tokens": 0}
-        self._stats_lock = threading.Lock()
-        self._gen = object()  # identifie la partie courante (les anciens threads s'arrêtent)
+        self._new_generation()
         # Identifiant public de la partie courante : nomme son groupe de diffusion et
         # permet aux consumers de vérifier qu'ils parlent bien de cette partie.
         self.game_id: str = uuid.uuid4().hex
@@ -238,6 +307,16 @@ class GameSession:
         self.running = False
         self.debate_deadline: float | None = None
         self._last_payload = None
+
+    def _new_generation(self) -> None:
+        """Change de partie et remet ses compteurs à zéro, d'un seul geste (QUAL-29)."""
+        with self._stats_lock:
+            self._gen = object()  # identifie la partie courante (les anciens threads s'arrêtent)
+            # Modèle utilisé et jetons cumulés de toute la partie (nuits comprises).
+            self.ai_stats = dict(NO_CALLS)
+            # Ce qui est affiché au joueur pendant la partie : les appels de jour seulement.
+            # Les appels de nuit ne sont ajoutés qu'à la fin de la partie (FON-01).
+            self._day_ai_stats = dict(NO_CALLS)
 
     # --- état -------------------------------------------------------------
     @property
@@ -268,6 +347,11 @@ class GameSession:
 
     def is_owner(self, key: str | None) -> bool:
         return self.active and key is not None and key == self.owner
+
+    def close_code(self, game_id: str | None) -> int:
+        """Code de fermeture d'un onglet qui suivait la partie `game_id` (FON-13)."""
+        cut_id, code = self._last_cut
+        return code if game_id is not None and game_id == cut_id else CLOSE_FORBIDDEN
 
     def is_current(self, game_id: str | None, key: str | None) -> bool:
         """Vrai si la connexion (partie suivie, clé du joueur) concerne la partie en cours
@@ -300,12 +384,13 @@ class GameSession:
             self.owner = owner
             gen, stop = self._gen, self._stop
             self.engine = GameEngine(debate_duration_s=settings.DEBATE_DURATION_S, rng=random.Random(),
-                                     witch_phase_s=settings.WITCH_PHASE_S, wait=stop.wait)
+                                     witch_phase_s=settings.WITCH_PHASE_S,
+                                     wait=lambda seconds: self._wait_witch_phase(stop, seconds))
             state = self.engine.start(pseudo, human_role)
             self.human = HumanProvider(
                 settings.HUMAN_TIMEOUT_S, on_change=self._notify,
                 max_consecutive_timeouts=max_human_timeouts(),
-                on_inactive=lambda: self._abandon_if_current(gen, "joueur inactif"),
+                on_inactive=lambda: self._abandon_if_current(gen, "joueur inactif", CLOSE_INACTIVE),
             )
             engine = self.engine
             cost_tracker = None if settings.FAKE_AI else RoundCostTracker(lambda: engine.state.cycle)
@@ -323,14 +408,14 @@ class GameSession:
             )
             self.running = True
             self.last_progress = time.monotonic()
-            threading.Thread(target=self._run, args=(gen, self.engine, provider, stop), daemon=True, name="game-loop").start()
+            threading.Thread(target=self._run, args=(gen, self.game_id, self.engine, provider, stop), daemon=True, name="game-loop").start()
             threading.Thread(target=self._watch, args=(gen,), daemon=True, name="game-watch").start()
             # SEC-02 : sans aucun client connecté (partie lancée sans ouvrir /jouer/),
             # la partie est abandonnée après le même délai de grâce qu'une déconnexion.
             self._arm_idle_timer()
             # Et quoi qu'il arrive, elle ne dure pas indéfiniment.
             self._max_timer = threading.Timer(max_game_duration_s(), self._abandon_if_current,
-                                              args=(gen, "durée maximale atteinte"))
+                                              args=(gen, "durée maximale atteinte", CLOSE_MAX_DURATION))
             self._max_timer.daemon = True
             self._max_timer.start()
         return True
@@ -376,10 +461,7 @@ class GameSession:
         self.thinking = None
         self.debate_deadline = None
         self._last_payload = None
-        with self._stats_lock:
-            self.ai_stats = {"model": None, "calls": 0, "total_tokens": 0}
-            self._day_ai_stats = {"model": None, "calls": 0, "total_tokens": 0}
-        self._gen = object()  # les threads de l'ancienne partie n'agissent plus sur la session
+        self._new_generation()  # les threads de l'ancienne partie n'agissent plus sur la session
         self._dirty.set()  # le thread de diffusion se réveille et s'arrête
         self._close_group(group)
 
@@ -391,6 +473,7 @@ class GameSession:
     def _purge_if_current(self, gen) -> None:
         with self._lock:
             if gen is self._gen and not self.running:
+                self._last_cut = (self.game_id, CLOSE_ERASED)
                 self._purge()
 
     # --- présence du client -------------------------------------------------
@@ -433,11 +516,12 @@ class GameSession:
             self._max_timer.cancel()
             self._max_timer = None
 
-    def _abandon_if_current(self, gen, reason: str) -> None:
+    def _abandon_if_current(self, gen, reason: str, close_code: int) -> None:
         """Abandonne la partie si c'est toujours celle identifiée par `gen`
         (durée maximale atteinte, joueur inactif)."""
         with self._lock:
             if gen is self._gen and self.running:
+                self._last_cut = (self.game_id, close_code)  # avant de fermer les onglets
                 self._abandon_locked(reason)
 
     def _abandon_if_idle(self, gen) -> None:
@@ -451,7 +535,8 @@ class GameSession:
         if not stop.is_set():
             stop.wait(settings.PHASE_PAUSE_S)
 
-    def _run(self, gen, engine, provider, stop) -> None:
+    def _run(self, gen, game_id, engine, provider, stop) -> None:
+        # `game_id` est celui du lancement : self.game_id peut déjà désigner la partie suivante.
         def say(text: str) -> None:
             engine.state.main_room_log.append({"author": None, "text": text})
             self._notify()
@@ -462,13 +547,13 @@ class GameSession:
             engine.play(provider, hooks=_SessionLoopHooks(self, gen, engine, stop, say))
         except Exception:
             # QUAL-01 : sans ce bloc, le thread mourait en silence et l'interface restait figée.
-            logger.exception("Partie %s interrompue par une erreur de la boucle de jeu", self.game_id)
+            logger.exception("Partie %s interrompue par une erreur de la boucle de jeu", game_id)
             if gen is self._gen:
                 self.interrupted = True
                 try:
                     say(INTERRUPTED_TEXT)
                 except Exception:
-                    logger.exception("Impossible d'annoncer l'interruption de la partie %s", self.game_id)
+                    logger.exception("Impossible d'annoncer l'interruption de la partie %s", game_id)
         finally:
             with self._lock:
                 current = gen is self._gen
@@ -482,9 +567,18 @@ class GameSession:
                     self._purge_timer.daemon = True
                     self._purge_timer.start()
                     if not self.interrupted and engine.state.phase == Phase.TERMINEE:
-                        logger.info("Partie %s terminée", self.game_id)
+                        logger.info("Partie %s terminée", game_id)
             if current:
                 self.publish()
+
+    def _wait_witch_phase(self, stop: threading.Event, seconds: float) -> None:
+        """Attend la fin de la phase de la sorcière, sauf abandon (FON-11).
+
+        Sans potion, elle n'est pas appelée : aucun tour ne signale le changement de
+        phase, et « Nuit — la sorcière » s'affichait jusqu'à une seconde plus tard
+        (WATCH_FALLBACK_S). Ce retard suffisait à révéler qu'elle n'a plus rien."""
+        self._notify()
+        stop.wait(seconds)
 
     # --- diffusion ----------------------------------------------------------
     def _notify(self) -> None:
@@ -537,7 +631,7 @@ class GameSession:
         )
 
     def _close_group(self, group: str) -> None:
-        """Demande aux sockets d'une partie remplacée de se fermer (code 4403)."""
+        """Demande aux sockets d'une partie remplacée ou effacée de se fermer (voir close_code)."""
         loop = self.loop
         if loop is None or loop.is_closed():
             return
@@ -555,12 +649,13 @@ class GameSession:
         total = count("total_tokens") or count("prompt_tokens") + count("completion_tokens")
         engine = self.engine
         at_night = engine is not None and engine.state is not None and engine.state.phase in NIGHT_PHASES
-        with self._stats_lock:
+        call = _add_call(NO_CALLS, model, total)
+        with self._stats_lock:  # le même verrou que le changement de partie (_new_generation)
             if gen is not self._gen:
                 return  # appel d'une ancienne partie, déjà remplacée
-            self.ai_stats = _add_call(self.ai_stats, model, total)
+            self.ai_stats = _merge_calls(self.ai_stats, call)
             if not at_night:
-                self._day_ai_stats = _add_call(self._day_ai_stats, model, total)
+                self._day_ai_stats = _merge_calls(self._day_ai_stats, call)
         if not at_night:
             self._notify()
 

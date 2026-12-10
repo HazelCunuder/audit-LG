@@ -21,10 +21,23 @@
   }
 
   // ---- WebSocket --------------------------------------------------------
+  // Partie coupée par le serveur : la raison est affichée sur l'accueil (codes de game/session.py).
+  const CUT_REASONS = { 4410: "inactif", 4411: "duree", 4412: "effacee" };
+
+  // FON-22 : une connexion refusée dès l'ouverture arrive ici comme une simple coupure réseau.
+  // /jouer/ redirige quand la partie n'existe plus : c'est ce qui distingue les deux cas.
+  async function leaveIfGameIsGone() {
+    try {
+      const resp = await fetch("/jouer/", { redirect: "manual", cache: "no-store" });
+      if (resp.type === "opaqueredirect") location.href = "/?erreur=perdue";
+    } catch (e) { /* serveur injoignable : on continue d'essayer */ }
+  }
+
   function connect() {
+    let opened = false;
     const proto = location.protocol === "https:" ? "wss" : "ws";
     ws = new WebSocket(`${proto}://${location.host}/ws/game/`);
-    ws.onopen = () => { retry = 0; $("conn").classList.add("hidden"); };
+    ws.onopen = () => { opened = true; retry = 0; $("conn").classList.add("hidden"); };
     ws.onmessage = (ev) => {
       const msg = JSON.parse(ev.data);
       if (msg.type === "state") {
@@ -36,8 +49,10 @@
       }
     };
     ws.onclose = (ev) => {
+      if (CUT_REASONS[ev.code]) { location.href = "/?erreur=" + CUT_REASONS[ev.code]; return; }
       if (ev.code === 4403) { location.href = "/"; return; }
       $("conn").classList.remove("hidden");
+      if (!opened) leaveIfGameIsGone();
       setTimeout(connect, Math.min(1000 * 2 ** retry++, 8000));
     };
   }

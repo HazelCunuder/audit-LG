@@ -11,7 +11,7 @@ def check_victory(state: GameState) -> Camp | None:
     même nuit). Les loups ne gagnent qu'en supériorité numérique stricte sur
     les autres joueurs vivants (jamais à égalité) : à 1 contre 1, une
     sorcière qui a gardé son poison peut encore emporter le dernier loup.
-    Règle à confirmer par le studio (FON-10), affichée sur l'accueil.
+    Règle validée par le studio le 2026-12-09 (FON-10), affichée sur l'accueil.
     """
     alive = [p for p in state.players.values() if p.alive]
     alive_wolves = [p for p in alive if p.role == Role.LOUP]

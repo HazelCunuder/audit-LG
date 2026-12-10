@@ -33,14 +33,15 @@
       <li><strong>Tes actions de jeu</strong> : votes, cibles, potions. Ton rôle est tiré au sort par le serveur.</li>
       <li><strong>Un identifiant de session aléatoire</strong>, stocké dans un cookie, qui permet de te reconnaître comme le joueur de la partie en cours.</li>
       <li><strong>Compteurs de coût</strong>, enregistrés dans une base de données : un identifiant de partie (date, heure et code aléatoire), l'heure de début et, pour chaque manche, le nombre d'appels aux IA et de jetons consommés. Ils ne contiennent ni ton pseudo, ni tes messages, ni ton rôle, ni ton adresse IP.</li>
-      <li><strong>Données techniques de connexion</strong> (adresse IP, navigateur) : elles transitent par l'hébergeur et ses journaux serveur, comme pour tout site web. L'application ne les enregistre pas.</li>
+      <li><strong>Ton adresse IP</strong>, gardée en mémoire (jamais sur disque) pendant 1 heure après le lancement d'une partie, pour limiter le nombre de parties lancées depuis une même adresse.</li>
+      <li><strong>Données techniques de connexion</strong> (adresse IP, navigateur) : elles transitent aussi par l'hébergeur et ses journaux serveur, comme pour tout site web. Les journaux de l'application ne contiennent que l'identifiant de partie et des événements techniques (début, fin, erreurs), sans pseudo, message ni adresse IP.</li>
     </ul>
     <p class="mt-2 text-parchment/90">Nous n'utilisons <strong>aucun</strong> outil de publicité, de pistage, d'analyse d'audience ni de profilage.</p>
   </section>
 
   <section class="panel mb-4 p-5">
     <h2 class="mb-2 font-display text-xl text-ember">3. Pourquoi et sur quelle base légale ?</h2>
-    <p class="text-parchment/90">Uniquement pour faire fonctionner la partie que tu demandes : c'est l'exécution du service (art. 6.1.b du RGPD). Aucune décision produisant des effets juridiques sur toi n'est prise de manière automatisée.</p>
+    <p class="text-parchment/90">Pour faire fonctionner la partie que tu demandes : c'est l'exécution du service (art. 6.1.b du RGPD). La limite de parties par adresse IP protège le service contre les abus et la consommation excessive d'IA : c'est notre intérêt légitime (art. 6.1.f). Aucune décision produisant des effets juridiques sur toi n'est prise de manière automatisée.</p>
     <p class="mt-2 text-parchment/90"><strong>Âge minimum : {{ minimum_age }} ans.</strong> Le chat est libre et tes messages partent chez des prestataires tiers : si tu as moins de {{ minimum_age }} ans, ne joue pas sans l'accord d'un parent.</p>
   </section>
 
@@ -57,7 +58,8 @@
   <section class="panel mb-4 p-5">
     <h2 class="mb-2 font-display text-xl text-ember">5. Combien de temps ?</h2>
     <ul class="list-disc space-y-1 pl-5 text-parchment/90">
-      <li><strong>Sur le serveur de l'application</strong> : ta partie (pseudo, messages, actions) reste en mémoire uniquement, jusqu'à ce qu'une nouvelle partie soit lancée ou que le serveur redémarre. Elle n'est ni sauvegardée ni archivée.</li>
+      <li><strong>Ta partie</strong> (pseudo, messages, actions) reste en mémoire uniquement, jamais sur disque. Elle est effacée <strong>dès qu'elle est abandonnée</strong> : bouton « Abandonner », page quittée depuis plus de 30 secondes, partie de plus de 45 minutes ou trois tours sans réponse de ta part. Une partie <strong>terminée</strong> reste affichable 10 minutes (écran de fin), puis elle est effacée. Une nouvelle partie ou un redémarrage du serveur l'efface aussi.</li>
+      <li><strong>Ton adresse IP</strong> : 1 heure en mémoire, puis oubliée.</li>
       <li><strong>Compteurs de coût</strong> : conservés dans la base de données pour suivre la dépense en IA du projet. Ils ne permettent pas de t'identifier.</li>
       <li><strong>Cookies</strong> : voir ci-dessous.</li>
       <li><strong>Chez les prestataires</strong> (IA, hébergeur) : selon leurs politiques, que nous ne maîtrisons pas.</li>
@@ -75,7 +77,7 @@
 
   <section class="panel mb-4 p-5">
     <h2 class="mb-2 font-display text-xl text-ember">7. Tes droits</h2>
-    <p class="text-parchment/90">Tu peux demander l'accès, la rectification, l'effacement, la limitation, la portabilité de tes données et t'opposer à leur traitement (art. 15 à 21 du RGPD). Comme aucun compte n'existe et que ta partie n'est pas conservée, le moyen d'effacer tes données de l'application est de lancer une nouvelle partie : elle remplace la précédente en mémoire. Supprimer tes cookies te déconnecte de ta partie, mais ne l'efface pas du serveur. Pour les données détenues par les prestataires, adresse-toi à eux. Si tu estimes que tes droits ne sont pas respectés, tu peux saisir la <a class="text-ember underline" href="https://www.cnil.fr" rel="noopener noreferrer">CNIL</a>.</p>
+    <p class="text-parchment/90">Tu peux demander l'accès, la rectification, l'effacement, la limitation, la portabilité de tes données et t'opposer à leur traitement (art. 15 à 21 du RGPD). Comme aucun compte n'existe et que ta partie n'est pas conservée, tu peux effacer tes données de l'application à tout moment avec le bouton « Abandonner » ou en quittant la page : la partie est alors effacée de la mémoire du serveur (au bout de 30 secondes si tu quittes la page). Supprimer tes cookies te déconnecte de ta partie ; elle est ensuite effacée de la même façon, faute de joueur connecté. Pour les données détenues par les prestataires, adresse-toi à eux. Si tu estimes que tes droits ne sont pas respectés, tu peux saisir la <a class="text-ember underline" href="https://www.cnil.fr" rel="noopener noreferrer">CNIL</a>.</p>
   </section>
 
   <section class="panel mb-4 border-blood p-5">

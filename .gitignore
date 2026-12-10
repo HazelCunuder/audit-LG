@@ -1,7 +1,10 @@
 __pycache__/
 *.py[cod]
 *.sqlite3
+*.sqlite3-journal
 .env
+.env.*
+!.env.example
 .venv/
 venv/
 env/
@@ -18,3 +21,6 @@ assets/css/
 .vscode
 .pytest_cache/
 cost_efficiency/
+# Exports du suivi des coûts (docs/exploitation.md)
+couts-*.csv
+couts-*.json

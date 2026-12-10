@@ -6,9 +6,12 @@ est vérifiée plus tard par engine/actions.py.
 """
 
 import json
+import logging
 import re
 
-from engine.models import ActionType
+from engine.models import MAX_MESSAGE_LEN, ActionType
+
+logger = logging.getLogger(__name__)
 
 
 class ResponseParseError(Exception):
@@ -45,7 +48,10 @@ def parse_response(raw_text: str) -> dict:
     try:
         data = json.loads(raw_text)
     except json.JSONDecodeError as exc:
-        raise ResponseParseError(f"invalid JSON: {exc}") from exc
+        data = _extract_response_object(raw_text)
+        if data is None:
+            raise ResponseParseError(f"invalid JSON: {exc}") from exc
+        logger.warning("Réponse d'agent extraite d'un texte non conforme (bloc ```json, <think> ou phrase autour)")
 
     if not isinstance(data, dict):
         raise ResponseParseError("top-level value must be a JSON object")
@@ -65,7 +71,75 @@ def parse_response(raw_text: str) -> dict:
     # l'est pas.
     if message and _is_dominated_by_chinese(message):
         return {**data, "message": None}
+    if message and len(message) > MAX_MESSAGE_LEN:
+        return {**data, "message": truncate_message(message)}
     return data
+
+
+# Raisonnement exposé par certains modèles avant la réponse : il peut contenir
+# un brouillon de réponse, qu'il ne faut pas prendre pour la réponse finale.
+_THINK_BLOCK = re.compile(r"<think>.*?</think>", re.DOTALL | re.IGNORECASE)
+_DECODER = json.JSONDecoder()
+
+
+def _extract_response_object(raw_text: str) -> dict | None:
+    """Retrouve la réponse dans un texte qui n'est pas du JSON pur (FON-05).
+
+    Certains modèles entourent la réponse d'un bloc ```json, la font précéder
+    d'un raisonnement <think>…</think> ou d'une phrase (« Voici ma réponse : »).
+    La réponse est pourtant là : la rejeter ferait payer l'appel pour un tour
+    perdu. On cherche donc, hors raisonnement, les objets JSON complets qui ont
+    exactement les clés du contrat. Une seule réponse possible : on la garde, et
+    elle passe ensuite la même validation stricte que d'habitude. Aucune, ou
+    plusieurs réponses différentes : on ne devine pas, la réponse est rejetée.
+    """
+    text = _THINK_BLOCK.sub("", raw_text)
+    found: dict[str, dict] = {}
+    start = text.find("{")
+    while start != -1:
+        try:
+            obj, end = _DECODER.raw_decode(text, start)
+        except json.JSONDecodeError:
+            start = text.find("{", start + 1)
+            continue
+        if isinstance(obj, dict) and set(obj) == _TOP_KEYS:
+            found.setdefault(json.dumps(obj, sort_keys=True), obj)
+        # Un objet décodé n'est jamais relu de l'intérieur : ses sous-objets
+        # (l'action) ne sont pas des réponses.
+        start = text.find("{", end)
+    return next(iter(found.values())) if len(found) == 1 else None
+
+
+# Fin de phrase : ponctuation finale, éventuellement suivie de guillemets ou d'une parenthèse
+# fermants, avec l'espace (insécable ou non) que la typographie française met avant « ».
+_SENTENCE_END = re.compile(r"[.!?…]+(?:[ \u00a0\u202f]*[»”\"')])*")
+
+
+def truncate_message(message: str, limit: int = MAX_MESSAGE_LEN) -> str:
+    """Ramène un message trop long à `limit` caractères au plus (COUT-02).
+
+    On garde les phrases complètes qui tiennent dans la limite : le message
+    reste naturel et seule la fin, presque toujours une dérive du modèle
+    (répétitions, emballement), est retirée. S'il n'y a pas de fin de phrase
+    assez loin (une seule phrase géante), on coupe sur une fin de mot et on
+    termine par « … » pour signaler que la suite manque.
+    """
+    if len(message) <= limit:
+        return message
+    window = message[:limit]
+    sentence_ends = [
+        m.end() for m in _SENTENCE_END.finditer(window)
+        # Une vraie fin de phrase est suivie d'un espace dans le message d'origine
+        # (« 3.14 » ou « etc.) » au milieu d'un mot ne comptent pas).
+        if m.end() < len(message) and message[m.end()].isspace()
+    ]
+    if sentence_ends and sentence_ends[-1] >= limit // 2:
+        return window[: sentence_ends[-1]].rstrip()
+    cut = message[: limit - 1]
+    space = cut.rfind(" ")
+    if space > limit // 2:  # éviter de perdre la moitié du message sur un mot géant
+        cut = cut[:space]
+    return cut.rstrip(" ,;:.-") + "…"
 
 
 def _validate_action(action) -> None:

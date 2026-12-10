@@ -1,0 +1,12 @@
+# Veille des dépendances (SEC-09) : une pull request par mise à jour disponible.
+version: 2
+updates:
+  - package-ecosystem: pip
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly

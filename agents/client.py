@@ -1,14 +1,37 @@
+import logging
 import os
+import threading
 import time
 
 import requests
+
+logger = logging.getLogger(__name__)
 
 OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
 # Un quota par minute se libère toujours en moins d'une minute. Au-delà, le
 # 429 signale un quota du jour épuisé (attente de plusieurs minutes) : inutile
 # d'attendre, on passe au fournisseur suivant.
 MAX_RATE_LIMIT_WAIT_S = 60.0
+# Temps de réponse (PERF-01). Un tour d'IA dispose de TURN_DEADLINE_S secondes au
+# total, tous modèles et fournisseurs confondus ; chaque requête HTTP est limitée
+# à HTTP_TIMEOUT_S, et jamais au-delà du temps restant. Avant, les délais
+# s'additionnaient (15 s par modèle, attente de 60 s, deuxième passage, puis le
+# fournisseur de secours) : un tour en panne pouvait bloquer la partie 4 minutes.
+TURN_DEADLINE_S = 20.0
+HTTP_TIMEOUT_S = 8.0
+# En dessous de ce temps restant, inutile de lancer une requête de plus.
+MIN_REQUEST_S = 1.0
 GROQ_URL = "https://api.groq.com/openai/v1/chat/completions"
+# Plafond de jetons produits par réponse, raisonnement compris (COUT-02). Une
+# réponse attendue (message de 500 caractères au plus + action) tient en moins
+# de 200 jetons ; la marge couvre le raisonnement réduit des modèles qui ne
+# peuvent pas le désactiver (gpt-oss en effort « low »).
+MAX_OUTPUT_TOKENS = 400
+
+# Session HTTP partagée par tous les clients (QUAL-05) : chaque partie en créait
+# deux nouvelles, jamais fermées. Une seule session réutilise les connexions TLS
+# vers Groq et OpenRouter ; son pool de connexions (urllib3) est sûr entre threads.
+_SHARED_SESSION = requests.Session()
 
 
 class LLMProviderError(Exception):
@@ -57,33 +80,42 @@ class _ChatCompletionClient:
     # Champs ajoutés à chaque requête (préférences propres au fournisseur).
     EXTRA_PAYLOAD: dict = {}
 
+    def _generation_params(self, model: str) -> dict:
+        """Paramètres de génération propres au fournisseur et au modèle (COUT-02) :
+        plafond de jetons produits et effort de raisonnement minimal."""
+        return {}
+
     def __init__(
         self,
         models: list[str] | None = None,
-        timeout: float = 15.0,
+        timeout: float = HTTP_TIMEOUT_S,
         api_key: str | None = None,
         session=None,
         on_usage=None,
         on_call=None,
         sleep=time.sleep,
+        clock=time.monotonic,
     ):
         configured = (
             models if models is not None
             else _parse_model_list(os.environ.get(self.MODELS_ENV_VAR)) or list(self.DEFAULT_MODELS)
         )
         self.models = [m for m in configured if m not in self.EXCLUDED_MODELS]
-        self.api_key = api_key if api_key is not None else os.environ.get(self.API_KEY_ENV_VAR)
+        key = api_key if api_key is not None else os.environ.get(self.API_KEY_ENV_VAR)
+        # « OPENROUTER_API_KEY= » (ligne vide de .env.example) compte comme absente.
+        self.api_key = (key or "").strip() or None
         self.timeout = timeout
-        self.session = session if session is not None else requests.Session()
-        # Rappel optionnel recevant le dict `usage` (jetons) de chaque appel réussi.
+        self.session = session if session is not None else _SHARED_SESSION
+        # Rappel optionnel recevant le dict `usage` (jetons) de chaque appel facturé (réponse 200, même coupée).
         self.on_usage = on_usage
-        # Rappel optionnel (modèle réellement utilisé, usage) de chaque appel réussi.
+        # Rappel optionnel (modèle réellement utilisé, usage) de chaque appel facturé (réponse 200, même coupée).
         self.on_call = on_call
         self._sleep = sleep
+        self._clock = clock
         # Attente demandée par le dernier refus pour quota par minute (429), sinon None.
         self._retry_after: float | None = None
 
-    def _post(self, model: str, system_prompt: str, user_content: str):
+    def _post(self, model: str, system_prompt: str, user_content: str, timeout: float | None = None):
         return self.session.post(
             self.URL,
             json={
@@ -92,13 +124,19 @@ class _ChatCompletionClient:
                     {"role": "system", "content": system_prompt},
                     {"role": "user", "content": user_content},
                 ],
+                # Mode JSON (FON-05) : le fournisseur contraint la génération à un
+                # objet JSON valide. OpenRouter ignore ce champ pour les modèles qui
+                # ne le gèrent pas ; l'analyse côté serveur (agents/schema.py) reste
+                # tolérante à un texte autour.
+                "response_format": {"type": "json_object"},
                 **self.EXTRA_PAYLOAD,
+                **self._generation_params(model),
             },
             headers={"Authorization": f"Bearer {self.api_key}"},
-            timeout=self.timeout,
+            timeout=self.timeout if timeout is None else timeout,
         )
 
-    def _attempt(self, model: str, system_prompt: str, user_content: str):
+    def _attempt(self, model: str, system_prompt: str, user_content: str, timeout: float | None = None):
         """Retourne le texte de l'assistant, ou None si la tentative a échoué.
 
         Un statut autre que 200, une réponse 200 au corps inattendu, et une
@@ -107,23 +145,40 @@ class _ChatCompletionClient:
         échouée.
         """
         try:
-            response = self._post(model, system_prompt, user_content)
+            response = self._post(model, system_prompt, user_content, timeout)
         except requests.RequestException:
             return None
         if response.status_code == 429:
             self._retry_after = self._parse_retry_after(response)
             return None
         if response.status_code != 200:
+            if self._error_code(response) == "json_validate_failed":
+                # Mode JSON : le modèle a produit autre chose qu'un objet JSON, le
+                # fournisseur refuse la réponse. Le modèle suivant répond à sa place.
+                logger.warning("%s n'a pas produit de JSON valide : modèle suivant.", model)
             return None
         try:
             body = response.json()
-            content = body["choices"][0]["message"]["content"]
+            choice = body["choices"][0]
+            content = choice["message"]["content"]
         except (KeyError, IndexError, TypeError, ValueError):
             return None
-        if not isinstance(content, str):
-            return None
+        # Les jetons ont été consommés : on les compte (suivi des coûts, budget de la
+        # partie, badge du joueur) même si la réponse est inutilisable.
         self._report_usage(body)
         self._report_call(model, body)
+        if not isinstance(content, str):
+            return None
+        if choice.get("finish_reason") == "length":
+            # Réponse coupée par MAX_OUTPUT_TOKENS : le JSON est tronqué, le tour
+            # serait perdu. On laisse le modèle suivant répondre. Le journal permet
+            # de vérifier en production que le plafond n'est pas trop bas.
+            usage = body.get("usage") if isinstance(body.get("usage"), dict) else {}
+            logger.warning(
+                "Réponse de %s coupée par la limite de %d jetons (%s jetons produits) : modèle suivant.",
+                model, MAX_OUTPUT_TOKENS, usage.get("completion_tokens", "?"),
+            )
+            return None
         return content
 
     def _report_usage(self, body) -> None:
@@ -146,19 +201,37 @@ class _ChatCompletionClient:
             pass  # l'affichage ne doit jamais faire échouer un appel au LLM
 
     @staticmethod
+    def _error_code(response) -> str | None:
+        try:
+            return response.json()["error"]["code"]
+        except (AttributeError, KeyError, TypeError, ValueError):
+            return None
+
+    @staticmethod
     def _parse_retry_after(response) -> float | None:
         try:
             return float((getattr(response, "headers", None) or {}).get("retry-after"))
         except (TypeError, ValueError):
             return None
 
-    def _try_each_model(self, system_prompt: str, user_content: str) -> tuple[str | None, float | None]:
+    def _remaining(self, deadline: float | None) -> float | None:
+        return None if deadline is None else deadline - self._clock()
+
+    def _try_each_model(
+        self, system_prompt: str, user_content: str, deadline: float | None = None
+    ) -> tuple[str | None, float | None]:
         """Un passage sur tous les modèles. Retourne (texte, None) au premier
-        succès, sinon (None, plus courte attente demandée par un quota par minute)."""
+        succès, sinon (None, plus courte attente demandée par un quota par minute).
+        Avec une échéance, chaque requête est limitée au temps restant et le
+        passage s'arrête quand il ne reste plus assez de temps."""
         shortest_wait = None
         for model in self.models:
+            remaining = self._remaining(deadline)
+            if remaining is not None and remaining < MIN_REQUEST_S:
+                break
             self._retry_after = None
-            content = self._attempt(model, system_prompt, user_content)
+            timeout = None if remaining is None else min(self.timeout, remaining)
+            content = self._attempt(model, system_prompt, user_content, timeout)
             if content is not None:
                 return content, None
             wait = self._retry_after
@@ -166,14 +239,26 @@ class _ChatCompletionClient:
                 shortest_wait = wait if shortest_wait is None else min(shortest_wait, wait)
         return None, shortest_wait
 
-    def complete(self, system_prompt: str, user_content: str) -> str:
-        content, wait = self._try_each_model(system_prompt, user_content)
-        if content is None and wait is not None:
-            # Tous les modèles sont saturés pour quelques secondes (quota par
-            # minute) : on attend une fois puis on retente, plutôt que de faire
-            # « passer » le joueur. Sans ça, le débat s'effondrait en 2 s.
+    @property
+    def configured(self) -> bool:
+        """Une clé API et au moins un modèle : sinon, inutile d'appeler le fournisseur."""
+        return self.api_key is not None and bool(self.models)
+
+    def complete(self, system_prompt: str, user_content: str, deadline: float | None = None) -> str:
+        if not self.configured:
+            # COUT-05 : sans clé, chaque requête serait refusée (« Bearer None ») après
+            # un aller-retour réseau. On échoue tout de suite, sans rien envoyer.
+            raise self.ERROR_CLS(f"{type(self).__name__} non configuré : {self.API_KEY_ENV_VAR} absente")
+        content, wait = self._try_each_model(system_prompt, user_content, deadline)
+        remaining = self._remaining(deadline)
+        # Tous les modèles sont saturés pour quelques secondes (quota par minute) :
+        # on attend une fois puis on retente, plutôt que de faire « passer » le
+        # joueur. Avec une échéance (en partie), seulement si l'attente et une
+        # requête tiennent dans le temps restant ; sinon le fournisseur suivant
+        # prend le relais tout de suite (PERF-01).
+        if content is None and wait is not None and (remaining is None or wait + MIN_REQUEST_S <= remaining):
             self._sleep(wait)
-            content, _ = self._try_each_model(system_prompt, user_content)
+            content, _ = self._try_each_model(system_prompt, user_content, deadline)
         if content is not None:
             return content
 
@@ -191,7 +276,9 @@ class OpenRouterClient(_ChatCompletionClient):
     - `data_collection: deny` demande à OpenRouter de n'utiliser que des
       hébergeurs qui ne conservent pas et n'entraînent pas sur les requêtes.
       Un modèle gratuit sans hébergeur compatible échoue alors, et le client
-      passe au modèle suivant."""
+      passe au modèle suivant.
+    Choix validé par le studio le 2026-12-09 : maîtrise des destinataires
+    plutôt que nombre maximal de modèles gratuits."""
 
     URL = OPENROUTER_URL
     MODELS_ENV_VAR = "OPENROUTER_MODELS"
@@ -199,6 +286,11 @@ class OpenRouterClient(_ChatCompletionClient):
     ERROR_CLS = OpenRouterError
     EXCLUDED_MODELS = frozenset({"openrouter/free", "openrouter/auto"})
     EXTRA_PAYLOAD = {"provider": {"data_collection": "deny"}}
+
+    def _generation_params(self, model: str) -> dict:
+        # `reasoning.effort: none` désactive le raisonnement des modèles qui en ont un ;
+        # OpenRouter compte le raisonnement, même masqué, dans `max_tokens`.
+        return {"max_tokens": MAX_OUTPUT_TOKENS, "reasoning": {"effort": "none"}}
 
 
 class GroqClient(_ChatCompletionClient):
@@ -212,6 +304,18 @@ class GroqClient(_ChatCompletionClient):
     ERROR_CLS = GroqError
     DEFAULT_MODELS = ("qwen/qwen3.8-27b", "openai/gpt-oss-120b", "openai/gpt-oss-20b")
 
+    def _generation_params(self, model: str) -> dict:
+        # `max_tokens` est déprécié chez Groq au profit de `max_completion_tokens`.
+        # L'effort de raisonnement n'est accepté que par les modèles qui raisonnent,
+        # avec des valeurs propres à chaque famille : on ne l'envoie qu'à celles-ci.
+        params = {"max_completion_tokens": MAX_OUTPUT_TOKENS}
+        name = model.lower()
+        if "gpt-oss" in name:
+            params["reasoning_effort"] = "low"  # ne peut pas être désactivé
+        elif "qwen3" in name:
+            params["reasoning_effort"] = "none"
+        return params
+
 
 class FallbackClient:
     """Enchaîne plusieurs clients `complete()` : si le premier échoue (tous
@@ -219,16 +323,98 @@ class FallbackClient:
     secours indépendant (ex: OpenRouter) quand tous les modèles du premier
     fournisseur (Groq) sont à quota."""
 
-    def __init__(self, clients: list):
+    def __init__(self, clients: list, clock=time.monotonic):
         if not clients:
             raise ValueError("FallbackClient needs at least one client")
         self.clients = clients
+        self._clock = clock
 
-    def complete(self, system_prompt: str, user_content: str) -> str:
+    def complete(self, system_prompt: str, user_content: str, deadline: float | None = None) -> str:
         error: LLMProviderError | None = None
         for client in self.clients:
+            if deadline is not None and deadline - self._clock() < MIN_REQUEST_S:
+                break  # échéance du tour atteinte : inutile d'essayer le fournisseur suivant
             try:
-                return client.complete(system_prompt, user_content)
+                if deadline is None:
+                    return client.complete(system_prompt, user_content)
+                return client.complete(system_prompt, user_content, deadline=deadline)
             except LLMProviderError as exc:
                 error = exc
-        raise error
+        raise error or LLMProviderError("échéance du tour d'IA atteinte avant tout appel")
+
+
+class TurnDeadlineClient:
+    """Donne à chaque tour d'IA une échéance unique de `seconds` secondes (PERF-01).
+
+    L'échéance est transmise à toute la chaîne (modèles, attente sur quota,
+    fournisseur de secours) : le tour ne peut pas dépasser ce temps, quelles
+    que soient les pannes. Au-delà, l'IA passe son tour (repli du moteur).
+    """
+
+    def __init__(self, client, seconds: float = TURN_DEADLINE_S, clock=time.monotonic):
+        self._client = client
+        self.seconds = seconds
+        self._clock = clock
+
+    def complete(self, system_prompt: str, user_content: str) -> str:
+        return self._client.complete(system_prompt, user_content, deadline=self._clock() + self.seconds)
+
+
+# Budget de jetons d'une partie (COUT-01). Une partie normale consomme moins de
+# 60 000 jetons d'entrée (mesuré avec audit/preuves/scripts/cout_mesure_partie.py,
+# débat plafonné) et moins de 30 000 jetons de sortie : le budget par défaut ne
+# gêne pas le jeu, il arrête seulement une dérive (boucle, modèle bavard).
+DEFAULT_TOKEN_BUDGET = 150_000
+
+
+class TokenBudgetExceeded(Exception):
+    """Le budget de jetons de la partie est épuisé : aucun appel n'est envoyé.
+
+    Volontairement distincte de LLMProviderError : ce n'est pas une panne du
+    fournisseur, l'indicateur « IA injoignables » ne doit donc pas s'allumer.
+    """
+
+
+class TokenBudget:
+    """Compte les jetons consommés par une partie, tous fournisseurs confondus."""
+
+    def __init__(self, limit: int = DEFAULT_TOKEN_BUDGET):
+        self.limit = limit
+        self.used = 0
+        self._lock = threading.Lock()
+
+    def record(self, usage) -> None:
+        """Ajoute l'`usage` renvoyé par l'API (format OpenAI) au compteur."""
+        if not isinstance(usage, dict):
+            return
+
+        def count(key: str) -> int:
+            value = usage.get(key)
+            return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else 0
+
+        total = count("total_tokens") or count("prompt_tokens") + count("completion_tokens")
+        with self._lock:
+            self.used += total
+
+    @property
+    def exhausted(self) -> bool:
+        return self.used >= self.limit
+
+
+class BudgetedClient:
+    """Enveloppe un client `complete()` : refuse tout appel une fois le budget épuisé.
+
+    Le moteur traite alors l'agent comme s'il ne répondait pas : il passe son
+    tour au débat et reçoit un vote d'office. La partie continue sans coût.
+    """
+
+    def __init__(self, client, budget: TokenBudget):
+        self._client = client
+        self.budget = budget
+
+    def complete(self, system_prompt: str, user_content: str) -> str:
+        if self.budget.exhausted:
+            raise TokenBudgetExceeded(
+                f"budget de {self.budget.limit} jetons atteint ({self.budget.used} consommés)"
+            )
+        return self._client.complete(system_prompt, user_content)

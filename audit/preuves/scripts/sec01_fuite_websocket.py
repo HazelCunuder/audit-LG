@@ -43,13 +43,20 @@ async def main():
     print("Propriétaire de la partie en cours = Bob :", session.engine.state.players["human"].pseudo == "Bob")
 
     leaked = None
+    closed = False
     for _ in range(60):
-        msg = await ws_alice.receive_json_from(timeout=5)
+        try:
+            msg = await ws_alice.receive_json_from(timeout=5)
+        except AssertionError:  # le serveur a fermé le socket d'Alice (correction SEC-01)
+            closed = True
+            break
         payload = msg.get("payload", {})
         if payload.get("me", {}).get("pseudo") == "Bob" and payload.get("pending"):
             leaked = payload
             break
     verdict(leaked is not None, "le socket d'Alice reçoit l'état privé de la partie de Bob")
+    if closed:
+        print("   le serveur a fermé le socket d'Alice quand elle a cessé d'être propriétaire")
     if leaked:
         print("   rôle secret de Bob vu par Alice :", leaked["me"]["role_label"])
         print("   alliés loups de Bob vus par Alice :", leaked["wolf_mates"])
@@ -66,7 +73,8 @@ async def main():
         if injected:
             print("   entrée du salon des loups :", injected[0])
     session.abandon()
-    await ws_alice.disconnect()
+    if not closed:
+        await ws_alice.disconnect()
 
 
 asyncio.run(main())

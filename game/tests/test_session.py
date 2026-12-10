@@ -468,3 +468,141 @@ class EventDrivenBroadcastTests(SimpleTestCase):
         time.sleep(0.3)
         self.assertFalse([t for t in __import__("threading").enumerate()
                           if t.name == "game-watch" and t.is_alive()])
+
+
+@override_settings(FAKE_AI=True, FAKE_AI_DELAY_S=0, PHASE_PAUSE_S=0, HUMAN_TIMEOUT_S=0.05, DEBATE_DURATION_S=5)
+class AIBudgetTests(SimpleTestCase):
+    """COUT-01 : le navigateur sait quand le budget de jetons de la partie est épuisé,
+    pour afficher le bandeau et le badge « Limite IA atteinte »."""
+
+    def setUp(self):
+        session.abandon()
+        session.reset()
+        session.start("owner", "Moi")
+
+    def tearDown(self):
+        session.abandon()
+
+    def test_budget_flag_is_false_in_a_new_game(self):
+        self.assertIs(session.snapshot()["ai_budget_exhausted"], False)
+
+    def _exhaust(self, cycle, phase):
+        session.ai_health.budget_exhausted = True
+        session.ai_health.budget_exhausted_at = (cycle, phase.value)
+
+    def test_budget_flag_is_published_once_exhausted_by_day(self):
+        session.engine.state.phase = Phase.JOUR_DEBAT
+        self._exhaust(1, Phase.JOUR_DEBAT)
+        self.assertIs(session.snapshot()["ai_budget_exhausted"], True)
+
+    def test_a_new_game_starts_with_a_fresh_budget_flag(self):
+        session.ai_health.budget_exhausted = True
+        session.abandon()
+        session.start("owner", "Moi")
+        self.assertIs(session.snapshot()["ai_budget_exhausted"], False)
+
+    def test_exhaustion_during_the_night_is_only_shown_at_daybreak(self):
+        # Sinon l'apparition du badge révélerait qu'une IA a joué cette nuit.
+        state = session.engine.state
+        state.cycle, state.phase = 2, Phase.NUIT_SORCIERE
+        self._exhaust(2, Phase.NUIT_SORCIERE)
+        self.assertIs(session.snapshot()["ai_budget_exhausted"], False)
+        state.phase = Phase.JOUR_DEBAT
+        self.assertIs(session.snapshot()["ai_budget_exhausted"], True)
+        state.cycle, state.phase = 3, Phase.NUIT_LOUPS  # une fois affiché, il reste affiché
+        self.assertIs(session.snapshot()["ai_budget_exhausted"], True)
+
+    def test_snapshot_has_no_side_effect_on_the_budget_flag(self):
+        state = session.engine.state
+        state.cycle, state.phase = 2, Phase.NUIT_LOUPS
+        self._exhaust(2, Phase.NUIT_LOUPS)
+        for _ in range(3):
+            self.assertIs(session.snapshot()["ai_budget_exhausted"], False)
+
+    def test_snapshot_exposes_the_debate_round(self):
+        state = session.engine.state
+        state.phase, state.debate_round, state.debate_max_rounds = Phase.JOUR_DEBAT, 2, 2
+        snap = session.snapshot()
+        self.assertEqual((snap["debate_round"], snap["debate_max_rounds"]), (2, 2))
+        state.phase = Phase.JOUR_VOTE
+        self.assertEqual(session.snapshot()["debate_round"], 0)
+
+
+@override_settings(FAKE_AI=True, FAKE_AI_DELAY_S=0, PHASE_PAUSE_S=0, HUMAN_TIMEOUT_S=5, DEBATE_DURATION_S=5,
+                   IDLE_ABANDON_S=30)
+class SingleGameLoopTests(SimpleTestCase):
+    """QUAL-05 : le serveur joue la partie avec la boucle du moteur (GameEngine.play),
+    la même que celle des tests ; il n'y ajoute que ses points d'accroche."""
+
+    def setUp(self):
+        session.abandon()
+        session.reset()
+
+    def tearDown(self):
+        session.abandon()
+
+    def test_the_server_uses_the_engine_loop(self):
+        from unittest import mock
+
+        from engine.engine import GameEngine
+        from game.session import _SessionLoopHooks
+
+        calls = []
+        real_play = GameEngine.play
+
+        def spy(engine, provider, *args, **kwargs):
+            calls.append(kwargs.get("hooks"))
+            return real_play(engine, provider, *args, **kwargs)
+
+        with mock.patch.object(GameEngine, "play", spy):
+            session.start("owner", "Alice")
+            self.assertTrue(wait_until(lambda: calls, timeout=5))
+        self.assertIsInstance(calls[0], _SessionLoopHooks)
+
+    def test_hooks_drive_the_debate_clock_and_the_stop(self):
+        import threading
+
+        from game.session import NIGHT_FALLS_TEXT, _SessionLoopHooks
+
+        session.start("owner", "Alice")
+        session.abandon()  # la vraie boucle s'arrête : on pilote les points d'accroche à la main
+        session.reset()
+        session.start("owner", "Alice")
+        engine, stop = session.engine, threading.Event()
+        said = []
+        hooks = _SessionLoopHooks(session, session._gen, engine, stop, said.append)
+
+        hooks.night_falls()
+        self.assertEqual(said, [NIGHT_FALLS_TEXT])
+        is_time_up = hooks.day_starts()
+        self.assertIsNotNone(session.debate_deadline)  # le chrono du débat est affiché
+        self.assertFalse(is_time_up())
+        self.assertFalse(hooks.should_stop())
+        stop.set()  # abandon : le débat et la partie s'arrêtent
+        self.assertTrue(is_time_up())
+        self.assertTrue(hooks.should_stop())
+        hooks.day_ended(None, [], None)
+        self.assertIsNone(session.debate_deadline)
+
+    def test_reset_keeps_what_belongs_to_the_server(self):
+        # Ces attributs étaient conservés par getattr ; ils sont maintenant créés une
+        # seule fois dans __init__, et reset() n'y touche plus.
+        saved = session.loop, session.clients
+        sentinel_loop = object()
+        session.loop, session.clients = sentinel_loop, 2
+        try:
+            session.reset()
+            self.assertIs(session.loop, sentinel_loop)
+            self.assertEqual(session.clients, 2)
+        finally:
+            session.loop, session.clients = saved
+
+    def test_a_fresh_session_has_no_server_state(self):
+        from game.session import GameSession
+
+        fresh = GameSession()
+        self.assertIsNone(fresh.loop)
+        self.assertEqual(fresh.clients, 0)
+        self.assertIsNone(fresh._idle_timer)
+        self.assertIsNone(fresh._max_timer)
+        self.assertIsNone(fresh._purge_timer)

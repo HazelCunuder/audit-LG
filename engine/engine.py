@@ -5,8 +5,40 @@ import time
 from typing import Callable
 
 from engine import day, night, roster, victory
-from engine.models import Camp, GameState, Phase, Role
+from engine.models import ActionType, Camp, GameState, Phase, Role
 from engine.provider import ActionProvider
+
+# Nombre maximal de manches (nuit + jour) d'une partie. Une partie de 6 joueurs
+# se termine bien avant ; c'est un garde-fou contre une boucle sans fin.
+MAX_CYCLES = 10
+
+
+class GameLoopHooks:
+    """Points d'accroche de la boucle de partie (QUAL-05).
+
+    Il n'y a qu'une boucle, `GameEngine.play`, utilisée par les tests et par le
+    serveur. Le serveur y branche ce qui lui est propre (annonces, pauses entre
+    les phases, chrono du débat, arrêt sur abandon) en surchargeant ces méthodes ;
+    par défaut, elles ne font rien.
+    """
+
+    def should_stop(self) -> bool:
+        """Vérifié avant chaque nuit : True arrête la partie (abandon)."""
+        return False
+
+    def night_falls(self) -> None:
+        """Avant la première nuit, puis entre chaque jour et la nuit suivante."""
+
+    def night_ended(self, dead_ids: list[str], winner: Camp | None) -> None:
+        """Après la nuit et la vérification de victoire."""
+
+    def day_starts(self) -> Callable[[], bool] | None:
+        """Avant le débat : renvoie la fonction qui dit si le débat est fini
+        (None : durée `debate_duration_s` à partir de maintenant)."""
+        return None
+
+    def day_ended(self, eliminated: str | None, fallback_used: list[str], winner: Camp | None) -> None:
+        """Après le vote et la vérification de victoire."""
 
 
 class GameEngine:
@@ -29,6 +61,11 @@ class GameEngine:
         state.phase = Phase.NUIT_LOUPS
         wolf_target = night.resolve_wolf_phase(state, provider, rng=self.rng)
         state.last_wolf_target = wolf_target
+        # Résumé de jour des loups (FON-02) : chaque loup vivant garde la cible de
+        # la nuit, au même format que les potions de la sorcière (FON-08).
+        for wolf in state.wolves():
+            if wolf.alive:
+                state.record_night_action(wolf.id, ActionType.NIGHT_KILL_TARGET.value, wolf_target)
 
         # La sorcière se réveille à son tour, découvre la cible des loups
         # et décide d'utiliser, ou non, sa potion de soin et/ou de poison.
@@ -39,6 +76,7 @@ class GameEngine:
         # cette nuit (soin et poison pris en compte) et on l'annonce.
         dead_ids = night.apply_night_deaths(state, wolf_target, healed, poisoned_id)
 
+        state.day_log_starts.append(len(state.main_room_log))  # COUT-03 : début du jour
         state.main_room_log.append({"author": None, "text": "☀️ Le jour se lève, le village se réveille…"})
         if dead_ids:
             pseudos = ", ".join(state.players[pid].pseudo for pid in dead_ids)
@@ -119,22 +157,36 @@ class GameEngine:
 
         return eliminated, fallback_used
 
-    def play(self, provider: ActionProvider, max_cycles: int = 10) -> Camp | None:
+    def play(
+        self,
+        provider: ActionProvider,
+        max_cycles: int = MAX_CYCLES,
+        hooks: GameLoopHooks | None = None,
+    ) -> Camp | None:
+        """Joue la partie jusqu'à un vainqueur, `max_cycles` manches ou un arrêt demandé
+        par `hooks.should_stop()`. Seule boucle de partie du projet (QUAL-05)."""
+        hooks = hooks or GameLoopHooks()
+        hooks.night_falls()
         winner = self.check_and_set_winner()
         if winner is not None:
             return winner
 
         for _ in range(max_cycles):
-            self.run_night_cycle(provider)
+            if hooks.should_stop():
+                break
+            dead_ids = self.run_night_cycle(provider)
             winner = self.check_and_set_winner()
+            hooks.night_ended(dead_ids, winner)
             if winner is not None:
                 return winner
 
-            self.run_day_cycle(provider)
+            eliminated, fallback_used = self.run_day_cycle(provider, is_time_up=hooks.day_starts())
             winner = self.check_and_set_winner()
+            hooks.day_ended(eliminated, fallback_used, winner)
             if winner is not None:
                 return winner
 
             self.state.cycle += 1
+            hooks.night_falls()
 
         return self.state.winner

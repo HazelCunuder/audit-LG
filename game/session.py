@@ -20,7 +20,7 @@ from collections import deque
 from channels.layers import get_channel_layer
 from django.conf import settings
 
-from engine.engine import GameEngine
+from engine.engine import GameEngine, GameLoopHooks
 from engine.models import Camp, Phase, Role
 from monitoring.cost import RoundCostTracker
 from game.providers import AIHealth, HumanProvider, RouterProvider, build_ai_provider
@@ -150,14 +150,65 @@ class StartLimiter:
             self._starts.clear()
 
 
+NIGHT_FALLS_TEXT = "🌙 La nuit tombe, le village s'endort…"
+
+
+class _SessionLoopHooks(GameLoopHooks):
+    """Ce que le serveur ajoute à la boucle du moteur (QUAL-05)."""
+
+    def __init__(self, session: GameSession, gen, engine: GameEngine, stop: threading.Event, say):
+        self.session, self.gen, self.engine, self.stop, self.say = session, gen, engine, stop, say
+
+    def _is_current(self) -> bool:
+        return self.gen is self.session._gen
+
+    def should_stop(self) -> bool:
+        return self.stop.is_set()
+
+    def night_falls(self) -> None:
+        self.say(NIGHT_FALLS_TEXT)
+        self.session._pause(self.stop)
+
+    def night_ended(self, dead_ids, winner) -> None:
+        self.session._notify()  # résultats de la nuit annoncés par le moteur
+        if winner is None:
+            self.session._pause(self.stop)
+
+    def day_starts(self):
+        deadline = time.time() + self.engine.debate_duration_s
+        if self._is_current():
+            self.session.debate_deadline = deadline
+            self.session._notify()
+        return lambda: self.stop.is_set() or time.time() >= deadline
+
+    def day_ended(self, eliminated, fallback_used, winner) -> None:
+        if self._is_current():
+            self.session.debate_deadline = None
+            self.session._notify()  # résultat du vote annoncé par le moteur
+
+
 class GameSession:
     def __init__(self):
         self._lock = threading.Lock()
         # Un seul envoi à la fois : un état plus ancien ne peut pas partir après un plus récent.
         self._publish_lock = threading.Lock()
+        # Ce qui suit appartient au serveur, pas à une partie : créé une seule fois ici,
+        # jamais remis à zéro par reset() (QUAL-05 : reset() les conservait via getattr).
+        # Boucle asyncio du serveur, enregistrée par les consumers (voir publish).
+        self.loop: asyncio.AbstractEventLoop | None = None
+        # Clients WebSocket connectés ; sans client, la partie est abandonnée après un délai.
+        # Remis à zéro explicitement par start() : il compte les onglets de la partie en cours.
+        self.clients: int = 0
+        # Minuteurs (abandon sans client, durée maximale, effacement après la fin) :
+        # start() et _run() les annulent explicitement à chaque changement de partie.
+        self._idle_timer: threading.Timer | None = None
+        self._max_timer: threading.Timer | None = None
+        self._purge_timer: threading.Timer | None = None
         self.reset()
 
     def reset(self) -> None:
+        """Remet à neuf l'état d'UNE partie. Ne touche ni à la boucle asyncio, ni au
+        compteur de clients, ni aux minuteurs, qui appartiennent au serveur (__init__)."""
         self.engine: GameEngine | None = None
         # Vrai si la boucle de jeu s'est arrêtée sur une erreur (QUAL-01).
         self.interrupted = False
@@ -181,13 +232,6 @@ class GameSession:
         self.running = False
         self.debate_deadline: float | None = None
         self._last_payload = None
-        # Boucle asyncio du serveur, enregistrée par les consumers (voir publish).
-        self.loop: asyncio.AbstractEventLoop | None = getattr(self, "loop", None)
-        # Clients WebSocket connectés ; sans client, la partie est abandonnée après un délai.
-        self.clients: int = getattr(self, "clients", 0)
-        self._idle_timer: threading.Timer | None = getattr(self, "_idle_timer", None)
-        self._max_timer: threading.Timer | None = getattr(self, "_max_timer", None)
-        self._purge_timer: threading.Timer | None = getattr(self, "_purge_timer", None)
 
     # --- état -------------------------------------------------------------
     @property
@@ -260,11 +304,13 @@ class GameSession:
             cost_tracker = None if settings.FAKE_AI else RoundCostTracker(lambda: engine.state.cycle)
             ai = build_ai_provider(state, fake=settings.FAKE_AI, fake_delay_s=settings.FAKE_AI_DELAY_S,
                                   health=self.ai_health,
+                                  token_budget=settings.AI_TOKEN_BUDGET,
                                   on_usage=cost_tracker.record if cost_tracker else None,
                                   on_call=lambda model, usage: self._record_ai_call(gen, model, usage))
             provider = RouterProvider(
                 self.engine, ai, self.human, stop,
                 on_thinking=lambda name: self._set_thinking(gen, name),
+                health=self.ai_health,
                 debate_time_left=lambda: self._debate_time_left(gen),
                 on_turn=self._notify,
             )
@@ -403,31 +449,9 @@ class GameSession:
             self._notify()
 
         try:
-            say("🌙 La nuit tombe, le village s'endort…")
-            self._pause(stop)
-            if engine.check_and_set_winner() is None:
-                for _ in range(10):
-                    if stop.is_set():
-                        break
-                    engine.run_night_cycle(provider)
-                    self._notify()  # résultats de la nuit annoncés par le moteur
-                    if engine.check_and_set_winner() is not None:
-                        break
-                    self._pause(stop)
-
-                    deadline = time.time() + engine.debate_duration_s
-                    if gen is self._gen:
-                        self.debate_deadline = deadline
-                        self._notify()
-                    engine.run_day_cycle(provider, is_time_up=lambda: stop.is_set() or time.time() >= deadline)
-                    if gen is self._gen:
-                        self.debate_deadline = None
-                        self._notify()  # résultat du vote annoncé par le moteur
-                    if engine.check_and_set_winner() is not None:
-                        break
-                    engine.state.cycle += 1
-                    say("🌙 La nuit tombe, le village s'endort…")
-                    self._pause(stop)
+            # Boucle unique du moteur (QUAL-05) : la session n'y ajoute que ses annonces,
+            # ses pauses, le chrono du débat et l'arrêt sur abandon.
+            engine.play(provider, hooks=_SessionLoopHooks(self, gen, engine, stop, say))
         except Exception:
             # QUAL-01 : sans ce bloc, le thread mourait en silence et l'interface restait figée.
             logger.exception("Partie %s interrompue par une erreur de la boucle de jeu", self.game_id)
@@ -506,7 +530,7 @@ class GameSession:
         asyncio.run_coroutine_threadsafe(layer.group_send(group, {"type": "game.closed"}), loop)
 
     def _record_ai_call(self, gen, model: str, usage: dict | None) -> None:
-        """Cumule le modèle et les jetons d'un appel LLM réussi, puis pousse l'état aux clients."""
+        """Cumule le modèle et les jetons d'un appel LLM facturé, puis pousse l'état aux clients."""
         usage = usage if isinstance(usage, dict) else {}
 
         def count(key: str) -> int:
@@ -537,6 +561,26 @@ class GameSession:
             over = self.finished
         with self._stats_lock:
             return dict(self.ai_stats if over else self._day_ai_stats)
+
+    def _public_budget_exhausted(self, state) -> bool:
+        """Budget de jetons épuisé, tel que le joueur peut le voir (COUT-01).
+
+        La nuit, seules la sorcière et les loups IA sont appelés : afficher
+        l'épuisement au moment exact où il survient révélerait qu'une IA a joué
+        cette nuit (même fuite que le compteur d'appels, FON-01). S'il survient
+        la nuit, il n'est donc montré qu'au lever du jour ; ensuite, il reste
+        affiché jusqu'à la fin de la partie.
+        """
+        health = self.ai_health
+        if not health.budget_exhausted:
+            return False
+        night = (Phase.NUIT_LOUPS.value, Phase.NUIT_SORCIERE.value)
+        is_night_now = state.phase.value in night
+        if health.budget_exhausted_at is None:
+            return not is_night_now
+        cycle, phase = health.budget_exhausted_at
+        same_night = phase in night and cycle == state.cycle and is_night_now
+        return not same_night
 
     def snapshot(self) -> dict:
         engine, human = self._live_engine(), self.human  # lus une seule fois : une purge peut les effacer
@@ -590,6 +634,9 @@ class GameSession:
             "wolf_mates": [p.pseudo for p in state.wolves() if p.id != me.id] if wolf_visible else None,
             "thinking": self.thinking,
             "ai_down": self.ai_health.down,
+            "ai_budget_exhausted": self._public_budget_exhausted(state),
+            "debate_round": state.debate_round if state.phase == Phase.JOUR_DEBAT else 0,
+            "debate_max_rounds": state.debate_max_rounds,
             "ai_stats": self._public_ai_stats(),
             "pending": pending,
             "debate_deadline": self.debate_deadline if state.phase == Phase.JOUR_DEBAT else None,

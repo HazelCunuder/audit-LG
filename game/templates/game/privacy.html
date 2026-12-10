@@ -13,7 +13,7 @@
     <ul class="list-disc space-y-1 pl-5 text-parchment/90">
       <li>Pas de compte, pas d'e-mail : ta partie vit <strong>en mémoire</strong> sur le serveur. Une base de données garde seulement des compteurs de coût anonymes (aucun pseudo, aucun message) et les tentatives de connexion échouées à l'espace d'administration.</li>
       <li>Ton <strong>pseudo</strong> et les <strong>messages que tu écris</strong> sont envoyés à des fournisseurs d'IA tiers pour que les IA puissent te répondre.</li>
-      <li>Seuls deux cookies <strong>techniques</strong> sont utilisés : ni publicité, ni mesure d'audience.</li>
+      <li>Seuls deux cookies <strong>techniques</strong> sont utilisés, et ton navigateur retient, le temps de l'onglet, si tu as fermé un bandeau d'information : ni publicité, ni mesure d'audience.</li>
       <li><strong>N'écris aucune donnée personnelle</strong> (nom, adresse, numéro, données sensibles…) dans ton pseudo ou le chat.</li>
       <li>Tous les autres « joueurs » sont des <strong>IA</strong>, et tu en es toujours informé·e.</li>
     </ul>
@@ -63,18 +63,19 @@
       <li><strong>Ton adresse IP</strong> : 1 heure en mémoire, puis oubliée.</li>
       <li><strong>Compteurs de coût</strong> : conservés dans la base de données pour suivre la dépense en IA du projet. Ils ne permettent pas de t'identifier.</li>
       <li><strong>Tentatives de connexion à l'administration</strong> : effacées dès que l'identifiant concerné se connecte avec succès ; sinon, une fois le blocage d'une heure écoulé, à la prochaine connexion ou tentative de connexion à l'administration.</li>
-      <li><strong>Cookies</strong> : voir ci-dessous.</li>
+      <li><strong>Cookies et stockage dans le navigateur</strong> : voir ci-dessous.</li>
       <li><strong>Chez les prestataires</strong> (IA, hébergeur) : selon leurs politiques, que nous ne maîtrisons pas.</li>
     </ul>
   </section>
 
   <section class="panel mb-4 p-5">
-    <h2 class="mb-2 font-display text-xl text-ember">6. Cookies</h2>
+    <h2 class="mb-2 font-display text-xl text-ember">6. Cookies et stockage dans le navigateur</h2>
     <ul class="list-disc space-y-1 pl-5 text-parchment/90">
-      <li><code>sessionid</code> : identifie ta partie (valeur signée, inaccessible au JavaScript). Durée : 2 semaines au maximum.</li>
-      <li><code>csrftoken</code> : protège le formulaire de lancement de partie contre les requêtes frauduleuses. Durée : 1 an au maximum.</li>
+      <li><code>sessionid</code> (cookie) : identifie ta partie (valeur signée, inaccessible au JavaScript). Durée : 2 semaines au maximum.</li>
+      <li><code>csrftoken</code> (cookie) : protège le formulaire de lancement de partie contre les requêtes frauduleuses. Durée : 1 an au maximum.</li>
+      <li><code class="break-all">loupgarou.budgetBannerClosed</code> (stockage de session du navigateur, <code>sessionStorage</code>) : retient que tu as fermé le bandeau « limite d'IA atteinte », pour ne pas te le réafficher. Il contient seulement la valeur « 1 », n'est jamais envoyé au serveur, et ton navigateur l'efface à la fermeture de l'onglet.</li>
     </ul>
-    <p class="mt-2 text-parchment/90">Ces cookies sont <strong>strictement nécessaires</strong> au fonctionnement du service : ils ne demandent pas de consentement, c'est pourquoi il n'y a pas de bandeau de cookies. Tu peux les supprimer à tout moment depuis ton navigateur (tu perdras alors l'accès à ta partie en cours).</p>
+    <p class="mt-2 text-parchment/90">Les deux cookies sont <strong>strictement nécessaires</strong> au fonctionnement du service, et le stockage de session ne fait que mémoriser un choix d'affichage que tu as fait toi-même : aucun ne demande de consentement, c'est pourquoi il n'y a pas de bandeau de cookies. Tu peux les supprimer à tout moment depuis ton navigateur (supprimer les cookies te fait perdre l'accès à ta partie en cours).</p>
   </section>
 
   <section class="panel mb-4 p-5">

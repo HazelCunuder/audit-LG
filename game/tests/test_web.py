@@ -569,6 +569,42 @@ class PrivacyPageMatchesCodeTests(TestCase):
         self.assertIn("(fin ou abandon de la partie, erreurs)", body)
         self.assertNotIn("(début, fin, erreurs)", body)
 
+    def test_every_browser_storage_key_of_the_game_is_declared(self):
+        """RGPD-08 b : tout ce que le jeu stocke dans le navigateur figure sur la page.
+
+        Le bandeau de budget (COUT-01) se souvient d'avoir été fermé dans le
+        sessionStorage, que la page ne mentionnait pas (« seuls deux cookies »)."""
+        import re
+        from pathlib import Path
+
+        from django.conf import settings
+
+        scripts = {p: p.read_text(encoding="utf-8") for p in (Path(settings.BASE_DIR) / "game" / "static").rglob("*.js")}
+        source = "\n".join(scripts.values())
+        # Ni stockage durable ni cookie écrit par le JavaScript du jeu.
+        self.assertNotRegex(source, r"localStorage|indexedDB|document\.cookie")
+        constants = dict(re.findall(r'const (\w+) = "([^"]+)"', source))
+        keys = {constants.get(arg, arg.strip("\"'"))
+                for arg in re.findall(r"sessionStorage\.(?:get|set|remove)Item\(\s*([^,)]+)", source)}
+        self.assertEqual(keys, {"loupgarou.budgetBannerClosed"})  # une nouvelle clé doit être déclarée ci-dessous
+
+        body = Client().get("/confidentialite/").content.decode()
+        for key in keys:
+            self.assertRegex(body, rf"<code[^>]*>{re.escape(key)}</code>")
+        self.assertIn("Cookies et stockage dans le navigateur", body)
+        self.assertIn("efface à la fermeture de l'onglet", body)
+        self.assertIn("n'est jamais envoyé au serveur", body)
+        self.assertNotIn("Seuls deux cookies <strong>techniques</strong> sont utilisés :", body)
+
+    def test_the_banner_choice_is_kept_only_for_the_tab(self):
+        """La page promet un effacement à la fermeture de l'onglet : sessionStorage, jamais localStorage."""
+        from pathlib import Path
+
+        from django.conf import settings
+
+        play = (Path(settings.BASE_DIR) / "game" / "static" / "game" / "play.js").read_text(encoding="utf-8")
+        self.assertIn('sessionStorage.setItem(BUDGET_BANNER_KEY, "1")', play)  # la valeur « 1 » annoncée
+
     def test_transfer_safeguards_are_not_claimed_as_confirmed(self):
         """RGPD-09 : aucune confirmation des clauses contractuelles types n'a été obtenue."""
         body = Client().get("/confidentialite/").content.decode()

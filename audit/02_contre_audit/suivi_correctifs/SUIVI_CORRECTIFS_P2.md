@@ -19,6 +19,29 @@ Ce document complète [`RAPPORT_CONTRE_AUDIT.md`](../RAPPORT_CONTRE_AUDIT.md) et
 
 Les commits sont listés du plus récent au plus ancien. Chaque entrée reprend le message de commit, puis le détail.
 
+### `fix(RGPD-08 b): declare the budget banner sessionStorage on the privacy page`
+
+**Problème.** Le bandeau « limite d'IA atteinte » de COUT-01 (P2) se souvient d'avoir été fermé grâce au `sessionStorage` du navigateur. La page de confidentialité annonçait « seuls deux cookies techniques » et ne listait que `sessionid` et `csrftoken` ([RGPD-08](../RAPPORT_CONTRE_AUDIT.md#rgpd-08), point 3). Ce stockage est exempté de consentement, mais il doit être signalé. Les autres points de RGPD-08 (partie a) ont été corrigés par P3.
+
+**Changements.**
+
+| Zone | Fichiers | Changement |
+|---|---|---|
+| Page de confidentialité | `game/templates/game/privacy.html` | « En bref » mentionne le choix d'affichage gardé le temps de l'onglet. La section 6 devient « Cookies et stockage dans le navigateur » et décrit `loupgarou.budgetBannerClosed` : à quoi il sert, ce qu'il contient (« 1 »), qu'il n'est jamais envoyé au serveur et qu'il disparaît à la fermeture de l'onglet. Elle explique aussi pourquoi aucun consentement n'est demandé : il mémorise un choix d'affichage fait par le joueur. Le nom de la clé peut passer à la ligne (`break-all`) : sans cela, il débordait de la page sur un écran de 320 px (mesuré dans Chrome). |
+| Tests | `game/tests/test_web.py` | À la suite des tests de RGPD-08 a : chaque clé de stockage écrite par le JavaScript du jeu doit figurer sur la page, sans `localStorage`, IndexedDB ni cookie écrit en JavaScript ; la valeur « 1 » et le `sessionStorage` annoncés sont bien ceux du code. Une nouvelle clé ajoutée sans mise à jour de la page fait échouer le test. |
+
+**Cohérence du jeu.** Aucun changement de comportement : seule l'information du joueur change.
+
+**Tests.**
+- 1 088 tests `pytest`, verts en local et dans les conditions de la CI ; `ruff check` sans remarque. Une exécution dans les conditions de la CI a buté sur le test instable connu `test_automatic_abandon_reason_is_logged` ([QUAL-20](../RAPPORT_CONTRE_AUDIT.md#qual-20) b, bloc P1) ; les deux suivantes étaient vertes.
+- Contre-épreuves : avec l'ancienne page, le test échoue ; avec une clé `localStorage` ajoutée au JavaScript sans la déclarer, aussi.
+- Affichage : page rendue dans Chrome avec le CSS compilé, à 320 et 375 px de large : aucun débordement.
+
+**Limites connues.**
+- L'espace d'administration (réservé à l'éditeur) utilise le `localStorage` de Django pour ses préférences d'affichage (barre latérale, thème). Il ne concerne pas les joueurs et n'est pas décrit sur leur page.
+- Exemption de consentement : la CNIL exempte les traceurs de personnalisation de l'interface quand elle est « un élément intrinsèque et attendu du service » ([Cookies et traceurs : que dit la loi ?](https://cnil.fr/fr/cookies-traceurs-que-dit-la-loi)). Ses lignes directrices et sa recommandation ont été modifiées (délibération n° 2025-131, questions-réponses du 29 avril 2026) ; leur texte intégral n'a pas été relu pour ce correctif. La page ne cite donc pas la CNIL et dit seulement pourquoi aucun consentement n'est demandé.
+- « Effacé à la fermeture de l'onglet » : c'est le fonctionnement du `sessionStorage`. Un navigateur qui rouvre les onglets fermés peut toutefois le restaurer avec l'onglet.
+
 ### `fix(PERF-02): share the AI turn deadline across retries and bound each HTTP request`
 
 **Problème.** PERF-01 (P2) promettait 20 s au plus par tour d'IA, mais l'échéance portait sur chaque appel ([PERF-02](../RAPPORT_CONTRE_AUDIT.md#perf-02)).

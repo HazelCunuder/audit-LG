@@ -635,6 +635,8 @@ class GameSession:
             "thinking": self.thinking,
             "ai_down": self.ai_health.down,
             "ai_budget_exhausted": self._public_budget_exhausted(state),
+            # Coupe-circuit actif : personnages scriptés à la place des IA (IA-03).
+            "ai_scripted": self.ai_health.scripted,
             "debate_round": state.debate_round if state.phase == Phase.JOUR_DEBAT else 0,
             "debate_max_rounds": state.debate_max_rounds,
             "ai_stats": self._public_ai_stats(),

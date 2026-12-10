@@ -330,6 +330,9 @@ class AIHealth:
         # (cycle, phase) du premier tour d'IA refusé, noté par RouterProvider : permet
         # d'attendre le jour avant de l'afficher si c'est arrivé la nuit.
         self.budget_exhausted_at: tuple[int, str] | None = None
+        # Coupe-circuit actif au dernier tour d'IA (IA-03) : les IA sont
+        # remplacées par des personnages scriptés, et le joueur doit le savoir.
+        self.scripted = False
 
     @property
     def down(self) -> bool:
@@ -391,14 +394,23 @@ class KillSwitchProvider:
     """Coupe-circuit (COUT-04) : relit le réglage de l'admin avant chaque appel et,
     s'il est coupé, répond avec l'IA scriptée au lieu d'appeler un fournisseur."""
 
-    def __init__(self, ai_provider, fallback_provider, is_enabled):
+    def __init__(self, ai_provider, fallback_provider, is_enabled, health: AIHealth | None = None):
         self.ai = ai_provider
         self.fallback = fallback_provider
         self.is_enabled = is_enabled
+        self.health = health
 
     def get_action(self, player_id: str, context: dict) -> dict | None:
-        provider = self.ai if self.is_enabled() else self.fallback
-        return provider.get_action(player_id, context)
+        enabled = self.is_enabled()
+        if self.health is not None:
+            # IA-03 : le remplacement n'est plus silencieux (bandeau côté joueur).
+            self.health.scripted = not enabled
+        if enabled:
+            return self.ai.get_action(player_id, context)
+        response = self.fallback.get_action(player_id, context)
+        # IA-03 : réponse scriptée, marquée pour que le moteur affiche ses votes
+        # comme votes par défaut (« (vote par défaut) » dans l'annonce du vote).
+        return {**response, "scripted": True} if isinstance(response, dict) else response
 
 
 def build_ai_provider(state, fake: bool, fake_delay_s: float = 0.4, health: AIHealth | None = None,
@@ -459,4 +471,4 @@ def build_ai_provider(state, fake: bool, fake_delay_s: float = 0.4, health: AIHe
 
     from monitoring.killswitch import ai_calls_enabled
 
-    return KillSwitchProvider(provider, FakeAIProvider(delay_s=fake_delay_s), ai_calls_enabled)
+    return KillSwitchProvider(provider, FakeAIProvider(delay_s=fake_delay_s), ai_calls_enabled, health)

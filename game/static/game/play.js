@@ -179,8 +179,14 @@
     $("last-event-text").textContent = text;
   }
 
-  function renderAiStats(stats) {
+  function renderAiStats(stats, scripted) {
     const chip = $("ai-stats");
+    if (scripted) {
+      // IA-03 : le badge ne montre plus le dernier modèle appelé quand les IA sont scriptées.
+      chip.textContent = "🎭 IA scriptée";
+      chip.title = "Appels aux modèles d'IA suspendus : les autres joueurs suivent un script simple";
+      return;
+    }
     const tokens = stats.total_tokens.toLocaleString("fr-FR");
     chip.textContent = `🤖 ${stats.model || "en attente d'un appel"} · ${tokens} jeton${stats.total_tokens > 1 ? "s" : ""}`;
     chip.title = `Modèle d'IA utilisé · ${stats.calls} appel${stats.calls > 1 ? "s" : ""} · ${tokens} jetons consommés par la partie`;
@@ -204,13 +210,15 @@
   function render() {
     const s = state;
     if (!s || !s.active) { location.href = "/"; return; }
-    renderAiStats(s.ai_stats);
+    renderAiStats(s.ai_stats, !!s.ai_scripted);
     renderLastEvent(s.main_log);
     $("scene").classList.toggle("night", s.is_night);
     $("scene").classList.toggle("day", !s.is_night);
     $("ai-down").classList.toggle("hidden", !s.ai_down);
     $("ai-down").classList.toggle("flex", s.ai_down);
     renderAiBudget(!!s.ai_budget_exhausted);
+    // Coupe-circuit (IA-03) : non refermable, tant qu'il est actif.
+    $("ai-scripted-banner").classList.toggle("hidden", !s.ai_scripted);
     $("phase").textContent = (s.is_night ? "🌙 " : "☀️ ") + s.phase_label + " · tour " + s.cycle;
     $("role").textContent = (ROLE_EMOJI[s.me.role] || "") + " Tu es " + s.me.role_label;
     renderPlayers(s);

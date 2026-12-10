@@ -167,6 +167,10 @@ def collect_votes(
             # de préférence sur un joueur déjà soupçonné ce tour-ci.
             target = pick_vote_fallback(votes, alive_ids, rng, voter_id=player_id)
             fallback_used.append(player_id)
+        elif (response or {}).get("scripted"):
+            # IA-03 : vote tiré par l'IA scriptée (coupe-circuit actif), annoncé
+            # comme vote par défaut : ce n'est pas un choix de l'IA.
+            fallback_used.append(player_id)
 
         votes[player_id] = target
 

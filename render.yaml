@@ -30,7 +30,7 @@ services:
         sync: false   # à renseigner dans le dashboard Render (12 caractères minimum, sinon le build échoue)
       # Adresse de l'admin, non triviale (ex. « gestion-7f3k2 ») : l'admin sera sur /<valeur>/.
       - key: DJANGO_ADMIN_URL
-        sync: false   # à renseigner dans le dashboard Render
+        sync: false   # à renseigner dans le dashboard Render (sans elle, le build échoue : config.E001)
       - key: OPENROUTER_API_KEY
         sync: false   # à renseigner dans le dashboard Render
       - key: OPENROUTER_MODELS

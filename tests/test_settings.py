@@ -78,14 +78,16 @@ def test_check_deploy_has_no_security_warning():
     assert not re.search(r"\((security|config)\.[EW]\d+\)", output), output
 
 
-def test_check_deploy_flags_the_default_admin_url():
+def test_check_deploy_fails_the_build_on_the_default_admin_url():
+    # SEC-18 : même commande que le build Render, qui doit échouer.
     result = subprocess.run(
-        [sys.executable, "manage.py", "check", "--deploy"],
+        [sys.executable, "manage.py", "check", "--deploy", "--fail-level", "ERROR"],
         cwd=ROOT, capture_output=True, text=True,
         env={**{k: v for k, v in os.environ.items() if not k.startswith("DJANGO_")},
              "DJANGO_DEBUG": "0", "DJANGO_SECRET_KEY": "cle-longue-et-aleatoire-" + "k3Yq9" * 10},
     )
-    assert "config.W001" in result.stdout + result.stderr
+    assert "config.E001" in result.stdout + result.stderr
+    assert result.returncode != 0
 
 
 def test_admin_url_comes_from_the_environment():
@@ -99,3 +101,29 @@ def test_health_check_is_not_redirected_to_https():
     result = run_settings(code, DJANGO_DEBUG="0", DJANGO_SECRET_KEY="une-vraie-cle")
     assert result.returncode == 0, result.stderr
     assert result.stdout.split()[-2:] == ["200", "301"]
+
+
+def _check_deploy(**env):
+    base = {k: v for k, v in os.environ.items() if not k.startswith("DJANGO_") and k not in AI_ENV}
+    return subprocess.run(
+        [sys.executable, "manage.py", "check", "--deploy", "--fail-level", "ERROR"],
+        cwd=ROOT, capture_output=True, text=True, env={**base, **PRODUCTION_ENV, "FAKE_AI": "1", **env},
+    )
+
+
+def test_check_deploy_fails_the_build_on_a_trivial_secret_key():
+    # SEC-18 : " " et "a" passaient le build (security.W009 n'est qu'un avertissement).
+    for key in (" ", "a", "secret", "x" * 60):
+        result = _check_deploy(DJANGO_SECRET_KEY=key)
+        assert result.returncode != 0, key
+        assert "config.E002" in result.stdout + result.stderr, key
+
+
+def test_a_key_generated_by_render_passes_the_build():
+    # Render génère 256 bits en base64 (44 caractères) : ce build-là ne doit pas échouer.
+    import base64
+    import secrets
+
+    result = _check_deploy(DJANGO_SECRET_KEY=base64.b64encode(secrets.token_bytes(32)).decode())
+    assert "config.E002" not in result.stdout + result.stderr
+    assert result.returncode == 0, result.stdout + result.stderr

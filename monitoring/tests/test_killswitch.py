@@ -3,7 +3,7 @@
 from unittest import mock
 
 from django.contrib.auth import get_user_model
-from django.test import TestCase
+from django.test import TestCase, override_settings
 
 from game.providers import FakeAIProvider, KillSwitchProvider
 from monitoring import killswitch
@@ -68,3 +68,28 @@ class KillSwitchTests(TestCase):
         self.assertFalse(AISwitch.objects.get().ai_enabled)
         self.assertFalse(killswitch.ai_calls_enabled())
         self.assertEqual(self.client.get("/admin/monitoring/aiswitch/add/").status_code, 403)
+
+
+class EnvironmentKillSwitchTests(TestCase):
+    """QUAL-28 : la base gratuite expire ; le coupe-circuit doit rester
+    utilisable sans elle, par une variable d'environnement."""
+
+    def setUp(self):
+        killswitch.reset_cache()
+
+    def tearDown(self):
+        killswitch.reset_cache()
+
+    @override_settings(AI_CALLS_ENABLED=False)
+    def test_environment_switch_cuts_calls_even_if_the_database_is_gone(self):
+        with mock.patch.object(AISwitch.objects, "filter", side_effect=RuntimeError("base supprimée")):
+            self.assertFalse(killswitch.ai_calls_enabled())
+
+    @override_settings(AI_CALLS_ENABLED=False)
+    def test_environment_switch_wins_over_the_admin_setting(self):
+        AISwitch.objects.create(ai_enabled=True)
+        self.assertFalse(killswitch.ai_calls_enabled())
+
+    def test_calls_stay_allowed_by_default(self):
+        from django.conf import settings
+        self.assertTrue(settings.AI_CALLS_ENABLED)

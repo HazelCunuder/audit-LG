@@ -178,6 +178,11 @@ def env_int(name: str, default: int, minimum: int = 0) -> int:
     return value
 
 
+# --- Coupe-circuit des appels IA sans base (QUAL-28) ---
+# AI_CALLS_ENABLED=0 coupe les appels IA même si la base (et le réglage de l'admin)
+# est injoignable ou expirée. Sur Render, changer la variable redémarre le service.
+AI_CALLS_ENABLED = os.environ.get("AI_CALLS_ENABLED", "1").strip() != "0"
+
 # --- Partie ---
 # Délai accordé à l'humain pour agir (spec : 60 à 90 s, avec décompte visible).
 HUMAN_TIMEOUT_S = int(os.environ.get("HUMAN_TIMEOUT_S", "75"))

@@ -50,6 +50,8 @@ PHASE_LABELS = {
     Phase.TERMINEE: "Partie terminée",
 }
 WINNER_LABELS = {Camp.LOUPS: "Les Loups-Garous", Camp.VILLAGEOIS: "Le Village"}
+# Titre de l'écran de fin, accordé au sujet (FON-15 : « Le Village gagnent ! »).
+WINNER_TITLES = {Camp.LOUPS: "Les Loups-Garous gagnent !", Camp.VILLAGEOIS: "Le Village gagne !"}
 NIGHT_PHASES = (Phase.NUIT_LOUPS, Phase.NUIT_SORCIERE)
 
 
@@ -291,6 +293,8 @@ class GameSession:
         self.human: HumanProvider | None = None
         self.thinking: str | None = None
         self.ai_health = AIHealth()
+        # Dernier état « IA injoignables » montré de jour : affiché tel quel la nuit (FON-11).
+        self._ai_down_at_dusk = False
         self._new_generation()
         # Identifiant public de la partie courante : nomme son groupe de diffusion et
         # permet aux consumers de vérifier qu'ils parlent bien de cette partie.
@@ -377,7 +381,8 @@ class GameSession:
             self._close_group(old_group)
             self.owner = owner
             gen, stop = self._gen, self._stop
-            self.engine = GameEngine(debate_duration_s=settings.DEBATE_DURATION_S, rng=random.Random())
+            self.engine = GameEngine(debate_duration_s=settings.DEBATE_DURATION_S, rng=random.Random(),
+                                     witch_phase_s=settings.WITCH_PHASE_S, wait=stop.wait)
             state = self.engine.start(pseudo, human_role)
             self.human = HumanProvider(
                 settings.HUMAN_TIMEOUT_S, on_change=self._notify,
@@ -697,6 +702,13 @@ class GameSession:
                 "role_label": ROLE_LABELS[p.role] if reveal else None,
             })
         pending = human.pending if human else None
+        # FON-11 : la nuit, seuls les loups IA et la sorcière IA sont appelés. Un bandeau
+        # « IA injoignables » qui s'allume pendant la phase de la sorcière révélait
+        # qu'elle venait d'être appelée : la nuit, on garde l'état montré au crépuscule.
+        if state.phase in NIGHT_PHASES:
+            ai_down = self._ai_down_at_dusk
+        else:
+            ai_down = self._ai_down_at_dusk = self.ai_health.down
         winner = state.winner
         return {
             "active": True,
@@ -706,6 +718,7 @@ class GameSession:
             "cycle": state.cycle,
             "winner": winner.value if winner else None,
             "winner_label": WINNER_LABELS[winner] if winner else None,
+            "winner_title": WINNER_TITLES[winner] if winner else None,
             "i_won": bool(winner) and winner == (Camp.LOUPS if me.role == Role.LOUP else Camp.VILLAGEOIS),
             "me": {
                 "id": me.id, "pseudo": me.pseudo, "alive": me.alive, "role": me.role.value,
@@ -718,7 +731,7 @@ class GameSession:
             "wolf_log": [entry(e) for e in list(state.wolf_room_log)] if wolf_visible else None,
             "wolf_mates": [p.pseudo for p in state.wolves() if p.id != me.id] if wolf_visible else None,
             "thinking": self.thinking,
-            "ai_down": self.ai_health.down,
+            "ai_down": ai_down,
             "ai_budget_exhausted": self._public_budget_exhausted(state),
             "debate_round": state.debate_round if state.phase == Phase.JOUR_DEBAT else 0,
             "debate_max_rounds": state.debate_max_rounds,

@@ -536,6 +536,77 @@ class EventDrivenBroadcastTests(SimpleTestCase):
                           if t.name == "game-watch" and t.is_alive()])
 
 
+class EndTitleTests(SimpleTestCase):
+    """FON-15 a : le titre de fin est accordé au camp gagnant."""
+
+    def test_end_title_agrees_with_the_winning_camp(self):
+        from engine.models import Camp
+        from game.session import WINNER_TITLES
+
+        self.assertEqual(WINNER_TITLES[Camp.VILLAGEOIS], "Le Village gagne !")
+        self.assertEqual(WINNER_TITLES[Camp.LOUPS], "Les Loups-Garous gagnent !")
+
+    @override_settings(FAKE_AI=True, FAKE_AI_DELAY_S=0, PHASE_PAUSE_S=0, HUMAN_TIMEOUT_S=0.05, DEBATE_DURATION_S=5)
+    def test_snapshot_sends_the_title_and_the_page_shows_it_as_is(self):
+        from pathlib import Path
+
+        from engine.models import Camp
+
+        session.abandon()
+        session.reset()
+        session.start("owner", "Moi")
+        try:
+            session.engine.state.winner = Camp.VILLAGEOIS
+            self.assertEqual(session.snapshot()["winner_title"], "Le Village gagne !")
+        finally:
+            session.abandon()
+        play_js = (Path(__file__).resolve().parents[1] / "static" / "game" / "play.js").read_text()
+        self.assertIn("s.winner_title", play_js)
+        self.assertNotIn('" gagnent !"', play_js)
+
+
+@override_settings(FAKE_AI=True, FAKE_AI_DELAY_S=0, PHASE_PAUSE_S=0, HUMAN_TIMEOUT_S=0.05, DEBATE_DURATION_S=5)
+class NightSecrecyTests(SimpleTestCase):
+    """FON-11 : la nuit ne trahit pas l'activité de la sorcière IA."""
+
+    def setUp(self):
+        session.abandon()
+        session.reset()
+        session.start("owner", "Moi")
+
+    def tearDown(self):
+        session.abandon()
+
+    def test_ai_down_banner_is_frozen_during_the_night(self):
+        state = session.engine.state
+        state.cycle, state.phase = 2, Phase.JOUR_VOTE
+        self.assertIs(session.snapshot()["ai_down"], False)
+        state.phase = Phase.NUIT_SORCIERE
+        session.ai_health.consecutive_failures = 5  # la sorcière IA vient d'échouer
+        self.assertIs(session.snapshot()["ai_down"], False)
+        state.phase = Phase.JOUR_DEBAT
+        self.assertIs(session.snapshot()["ai_down"], True)
+        state.cycle, state.phase = 3, Phase.NUIT_LOUPS  # montré de jour : il le reste la nuit
+        session.ai_health.consecutive_failures = 0
+        self.assertIs(session.snapshot()["ai_down"], True)
+
+    def test_a_new_game_starts_with_the_banner_off(self):
+        session.engine.state.phase = Phase.JOUR_DEBAT
+        session.ai_health.consecutive_failures = 5
+        session.snapshot()
+        session.abandon()
+        session.start("owner", "Moi")
+        session.engine.state.phase = Phase.NUIT_LOUPS
+        self.assertIs(session.snapshot()["ai_down"], False)
+
+    @override_settings(WITCH_PHASE_S=7.5)
+    def test_engine_gets_the_witch_phase_duration_and_the_stop_event(self):
+        session.abandon()
+        session.start("owner", "Moi")
+        self.assertEqual(session.engine.witch_phase_s, 7.5)
+        self.assertEqual(session.engine.wait, session._stop.wait)
+
+
 @override_settings(FAKE_AI=True, FAKE_AI_DELAY_S=0, PHASE_PAUSE_S=0, HUMAN_TIMEOUT_S=0.05, DEBATE_DURATION_S=5)
 class AIBudgetTests(SimpleTestCase):
     """COUT-01 : le navigateur sait quand le budget de jetons de la partie est épuisé,

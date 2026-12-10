@@ -21,3 +21,7 @@ ALLOWED_HOSTS = [*ALLOWED_HOSTS, "testserver"]  # noqa: F405
 # Hachage rapide des mots de passe : les tests de connexion à l'admin (SEC-05)
 # en créent et en vérifient beaucoup. Jamais utilisé en dehors des tests.
 PASSWORD_HASHERS = ["django.contrib.auth.hashers.MD5PasswordHasher"]
+
+# Pas d'attente fixe pendant la phase de la sorcière (FON-11) : elle est vérifiée
+# à part, dans tests/engine/test_witch_phase_duration.py.
+WITCH_PHASE_S = 0

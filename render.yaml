@@ -1,5 +1,8 @@
 # Déploiement Render (offre gratuite). UN SEUL process / une seule instance :
 # l'état de la partie vit en mémoire et la couche Channels est InMemory.
+# SEC-19 : l'exécutable Tailwind (version figée par TAILWIND_CLI_VERSION) est
+# téléchargé puis vérifié par son empreinte SHA-256, publiée avec la version dans
+# sha256sums.txt (github.com/tailwindlabs/tailwindcss/releases), avant d'être lancé.
 services:
   - type: web
     name: loups-garous
@@ -7,6 +10,8 @@ services:
     plan: free
     buildCommand: >-
       pip install --require-hashes -r requirements.lock
+      && python manage.py tailwind download_cli
+      && echo "e47695cee3f0d90623a91f3939b08bdee610eb5ad99340adff9d4145b284d6cc  .django_tailwind_cli/tailwindcss-linux-x64-4.3.5" | sha256sum -c -
       && python manage.py tailwind build
       && python manage.py collectstatic --noinput
       && python manage.py check --deploy --fail-level ERROR

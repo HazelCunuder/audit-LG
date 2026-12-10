@@ -173,6 +173,40 @@ class AIStatsTests(SimpleTestCase):
         session._record_ai_call(old_gen, "old", {"total_tokens": 99})
         self.assertEqual(session.snapshot()["ai_stats"]["total_tokens"], 0)
 
+    def test_call_overtaken_by_a_new_game_is_not_counted_in_it(self):
+        """QUAL-29 : la partie change pendant l'enregistrement d'un appel de l'ancienne."""
+        from unittest import mock
+
+        import game.session as module
+
+        session.start("owner", "Alice")
+        old_gen, add_call = session._gen, module._add_call
+
+        def restart_then_add(*args):  # nouvelle partie juste après le contrôle de l'ancienne
+            if session._gen is old_gen:
+                session.start("owner", "Alice", Role.LOUP)
+            return add_call(*args)
+
+        with mock.patch.object(module, "_add_call", restart_then_add):
+            session._record_ai_call(old_gen, "ancien", {"total_tokens": 99})
+        self.assertIsNot(session._gen, old_gen)
+        empty = {"model": None, "calls": 0, "total_tokens": 0}
+        self.assertEqual((session.ai_stats, session._day_ai_stats), (empty, empty))
+
+    def test_game_cannot_change_while_a_call_is_being_counted(self):
+        """QUAL-29 : les compteurs et le changement de partie partagent le même verrou."""
+        import threading
+
+        session.start("owner", "Alice", Role.LOUP)
+        old_gen = session._gen
+        change = threading.Thread(target=session.abandon)
+        with session._stats_lock:
+            change.start()
+            change.join(0.2)
+            self.assertIs(session._gen, old_gen)
+        change.join(5)
+        self.assertIsNot(session._gen, old_gen)
+
     def test_stats_frozen_at_night(self):
         # FON-01 : la nuit, seuls les loups IA et la sorcière IA sont appelés. Le compteur
         # ne doit pas bouger, sinon il révèle si la sorcière vit et ses potions restantes.
@@ -374,6 +408,35 @@ class LoggingTests(SimpleTestCase):
         self.assertIn(game_id, output)
         self.assertIn("RuntimeError: bug simulé", output)  # trace complète pour le diagnostic
         self.assertNotIn("Camille", output)
+
+    def test_late_crash_is_logged_with_the_id_of_its_own_game(self):
+        """QUAL-29 : l'erreur d'une ancienne partie ne doit pas accuser la nouvelle."""
+        import threading
+        from unittest import mock
+
+        from engine.engine import GameEngine
+
+        entered, crash = threading.Event(), threading.Event()
+        self.addCleanup(crash.set)
+
+        def blocked_then_crash(*args, **kwargs):
+            entered.set()
+            crash.wait(5)
+            raise RuntimeError("bug simulé")
+
+        with self.assertLogs("game.session", "ERROR") as logs:
+            with mock.patch.object(GameEngine, "run_night_cycle", side_effect=blocked_then_crash):
+                session.start("owner", "Alice")
+                self.assertTrue(entered.wait(5))
+            old_id = session.game_id
+            session.start("owner", "Alice", Role.LOUP)
+            new_id = session.game_id
+            crash.set()
+            self.assertTrue(wait_until(lambda: logs.output, timeout=5))
+        output = "\n".join(logs.output)
+        self.assertIn(old_id, output)
+        self.assertNotIn(new_id, output)
+        self.assertFalse(session.interrupted)  # la nouvelle partie n'est pas touchée
 
     def test_normal_game_is_not_marked_interrupted(self):
         session.start("owner", "Alice")
